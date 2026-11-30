@@ -1,6 +1,7 @@
 package org.leon.loggingmodule.config;
 
 import lombok.Data;
+import org.leon.loggingmodule.storage.disk.DiskMode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
@@ -44,4 +45,38 @@ public class AuditProperties {
 
     /** 是否同时按天汇总写入 sys_ai_usage_log */
     private boolean enableUsageRollup = true;
+
+    /** 本地磁盘持久化与故障自动补录配置 */
+    private Disk disk = new Disk();
+
+    @Data
+    public static class Disk {
+
+        /** 是否启用磁盘持久化 */
+        private boolean enabled = true;
+
+        /** 运行模式：FALLBACK（失败/溢出兜底）或 ALWAYS（同步落盘双写） */
+        private DiskMode mode = DiskMode.FALLBACK;
+
+        /** 本地落盘目录 */
+        private String dir = "logs/audit-fallback";
+
+        /** 单文件滚动阈值（MB） */
+        private int maxFileSizeMb = 50;
+
+        /** 目录总容量上限（MB） */
+        private int maxTotalSizeMb = 500;
+
+        /** 本地文件最长保留天数 */
+        private int maxRetentionDays = 7;
+
+        /** FALLBACK 模式下是否启用定时自动重放补录 */
+        private boolean replayEnabled = true;
+
+        /** 自动重放扫描间隔（秒） */
+        private int replayIntervalSeconds = 60;
+
+        /** 重放成功后是否直接删除文件（false 表示移入 archived/ 目录） */
+        private boolean deleteAfterReplay = false;
+    }
 }

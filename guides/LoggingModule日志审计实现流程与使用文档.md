@@ -1,6 +1,6 @@
 # LoggingModule 日志审计实现流程与使用指南
 
-> 设计依据：`docs/superpowers/sdd/2026-11-11-logging-module-design.md`  
+> 设计依据：`docs/superpowers/sdd/2026-11-11-logging-module-design.md`、`docs/superpowers/sdd/2026-11-30-logging-disk-fallback-design.md`  
 > 数据库迁移：`db/migration/2026-11-11-logging-audit.sql`  
 > 已接入模块：`UserModule`、`PracticeModule`、`AuthModule`、`AIModule`
 
@@ -38,11 +38,17 @@ LoggingModule/src/main/java/org/leon/loggingmodule/
 │   ├── ApiCallAuditAspect.java                 # 轨道 A：Controller 边界 @Around 切面
 │   └── BizLogAspect.java                       # 轨道 C：@LogBiz @Around 切面
 ├── storage/
-│   ├── AuditMetrics.java                       # received / dropped / persisted / failed 计数器
+│   ├── AuditMetrics.java                       # received / dropped / persisted / failed / disk* 计数器
 │   ├── AuditEventSink.java                     # 批量写入抽象接口
 │   ├── JdbcAuditBatchWriter.java               # 独立事务批量入库 + AI 用量日汇总 upsert
 │   ├── LoggingFallbackSink.java                # 无 DataSource 环境的日志兜底实现
-│   └── AsyncAuditStorage.java                  # 有界内存队列 + 定时/批量刷盘 + 故障降级
+│   ├── AsyncAuditStorage.java                  # 有界内存队列 + 定时/批量刷盘 + 磁盘兜底与降级
+│   └── disk/
+│       ├── DiskMode.java                       # 磁盘模式：FALLBACK / ALWAYS
+│       ├── DiskAuditRecord.java                # JSONL 行包装（schemaVersion / eventType / payload）
+│       ├── DiskAuditObjectMapper.java          # 独立 Jackson ObjectMapper（ISO-8601 时间）
+│       ├── DiskAuditFileWriter.java            # 线程安全 JSONL 写入、滚动、容量与过期清理
+│       └── DiskAuditReplayer.java              # 定时补录器：DB 恢复后按批回写并归档
 └── exception/
     └── AuditLoggingException.java              # 日志模块内部异常（绝不向业务抛出）
 ```
@@ -56,14 +62,16 @@ LoggingModule/src/main/java/org/leon/loggingmodule/
 当任意微服务引入 `LoggingModule` 依赖并启动时，Spring Boot 自动执行 `LoggingAuditAutoConfiguration`（受 `logging.audit.enabled=true` 控制，默认开启），依次注册以下 Bean（全部带 `@ConditionalOnMissingBean`，支持业务覆盖）：
 
 1. `SensitiveDataMasker`：按 `logging.audit.sensitive-fields` 与内置正则做脱敏。
-2. `AuditMetrics`：维护 `received`、`dropped`、`persisted`、`failed` 四个 `AtomicLong` 计数器。
+2. `AuditMetrics`：维护 `received`、`dropped`、`persisted`、`failed`、`diskWritten`、`diskFailed`、`diskReplayed` 七个 `AtomicLong` 计数器。
 3. `AuditEventSink`：
    - 若上下文存在 `DataSource` → 创建 `JdbcAuditBatchWriter`（使用独立 `JdbcTemplate` + `DataSourceTransactionManager` + `PROPAGATION_REQUIRES_NEW`）。
    - 若上下文无 `DataSource`（如单元测试切片）→ 自动降级为 `LoggingFallbackSink`，仅输出结构化摘要日志。
-4. `AsyncAuditStorage`：初始化容量为 `queue-capacity`（默认 `10000`）的 `LinkedBlockingQueue` 与单线程后台定时刷盘线程 `audit-log-flusher`。
-5. `AuditEventCollector`：绑定当前服务的 `spring.application.name` 作为 `target_service`。
-6. `AuditRecorder`：封装校验、补全 `traceId`/`userId`/`userName`、脱敏 `errorMsg` 并提交至 `AsyncAuditStorage`。
-7. `ApiCallAuditAspect` & `BizLogAspect`：注册轨道 A 与轨道 C 两个 Spring AOP 切面。
+4. `DiskAuditFileWriter`（当 `logging.audit.disk.enabled=true` 时注册，默认开启）：负责本地 JSONL 兜底/双写文件管理、滚动与磁盘容量护栏。
+5. `AsyncAuditStorage`：初始化容量为 `queue-capacity`（默认 `10000`）的 `LinkedBlockingQueue`、后台定时刷盘线程 `audit-log-flusher`，以及（开启磁盘持久化时）独立溢出落盘线程 `audit-disk-overflow`。
+6. `DiskAuditReplayer`（当 `DiskAuditFileWriter` 存在时注册）：在 `FALLBACK` 模式 + `replay-enabled=true` + 真实数据库写入器下，启动后台补录线程 `audit-disk-replayer` 定时回写历史兜底文件。
+7. `AuditEventCollector`：绑定当前服务的 `spring.application.name` 作为 `target_service`。
+8. `AuditRecorder`：封装校验、补全 `traceId`/`userId`/`userName`、脱敏 `errorMsg` 并提交至 `AsyncAuditStorage`。
+9. `ApiCallAuditAspect` & `BizLogAspect`：注册轨道 A 与轨道 C 两个 Spring AOP 切面。
 
 ---
 
@@ -81,6 +89,8 @@ sequenceDiagram
     participant Q as AsyncAuditStorage (有界队列)
     participant Sink as JdbcAuditBatchWriter (REQUIRES_NEW)
     participant DB as MySQL (ezpracticeexercises)
+    participant Disk as DiskAuditFileWriter (JSONL)
+    participant Replay as DiskAuditReplayer (补录)
 
     Client->>GW: HTTPS 请求 (携带 JWT)
     GW->>Ctrl: 校验 JWT 后注入 X-User-Id / X-User-Name / X-Internal-Token
@@ -95,14 +105,35 @@ sequenceDiagram
     AOP->>Col: collectApiCall(request, response, result, error, costMs)
     Col-->>AOP: 脱敏后的 ApiCallEvent
     AOP->>Rec: recordApiCall(ApiCallEvent)
-    Rec->>Q: offer(ApiCallEvent) < 1ms
+    alt 队列未满
+        Rec->>Q: offer(ApiCallEvent) < 1ms
+    else 队列已满（溢出兜底）
+        Rec->>Disk: audit-disk-overflow 异步落盘 JSONL
+    end
     deactivate AOP
     Ctrl-->>Client: 原样返回响应或异常（不受审计影响）
 
     loop 每 5 秒 或 队列满 100 条 或 @PreDestroy
         Q->>Q: drainTo(batch, batchSize) 并按事件类型分组
+        opt mode = ALWAYS（同步双写）
+            Q->>Disk: writeEvents(batch)
+        end
         Q->>Sink: writeApiCalls / writeAiCalls / writeBizAudits
-        Sink->>DB: 独立事务 batchUpdate 写入 sys_api_call_log / sys_ai_call_log / sys_ai_usage_log
+        alt MySQL 正常
+            Sink->>DB: 独立事务 batchUpdate 写入审计表
+        else MySQL 不可用（mode = FALLBACK）
+            Q->>Disk: 失败批次自动落盘 logs/audit-fallback/*.jsonl
+        end
+    end
+
+    loop 每 60 秒（FALLBACK + replay-enabled=true）
+        Replay->>Disk: 封口活跃文件并扫描 *.jsonl
+        Replay->>Sink: 按 batch-size 反序列化回写 MySQL
+        alt 整文件补录成功
+            Replay->>Disk: 移入 archived/（或删除）
+        else 中途写库仍失败
+            Replay->>Disk: 剩余未成功行原子写回原文件，中止本轮
+        end
     end
 ```
 
@@ -137,11 +168,34 @@ sequenceDiagram
 
 | 机制 | 实现类 | 行为说明 |
 |---|---|---|
-| 非阻塞入队 | `AsyncAuditStorage.enqueue` | `LinkedBlockingQueue.offer()`，目标 `< 1 ms`；队列满时丢弃新事件并累加 `dropped` 计数，绝不阻塞业务线程。 |
-| 批量/定时刷盘 | `AsyncAuditStorage` | 队列达到 `batch-size`（默认 100）立即触发刷盘；后台线程每 `flush-interval-seconds`（默认 5 秒）刷盘；停机 `@PreDestroy` 自动排空队列。 |
+| 非阻塞入队 | `AsyncAuditStorage.enqueue` | `LinkedBlockingQueue.offer()`，目标 `< 1 ms`；队列满时若启用磁盘兜底则提交至独立单线程 `audit-disk-overflow` 异步落盘，否则丢弃并累加 `dropped` 计数。 |
+| 批量/定时刷盘 | `AsyncAuditStorage` | 队列达到 `batch-size`（默认 100）立即触发刷盘；后台线程每 `flush-interval-seconds`（默认 5 秒）刷盘；停机 `@PreDestroy` 自动排空队列并关闭磁盘流。 |
 | 独立事务边界 | `JdbcAuditBatchWriter` | 使用独立 `DataSourceTransactionManager` + `TransactionTemplate(PROPAGATION_REQUIRES_NEW)`：业务回滚不撤销审计记录，审计写库失败也不回滚业务。 |
 | 按天用量汇总 | `JdbcAuditBatchWriter.writeAiCalls` | 开启 `enable-usage-rollup=true` 时，自动 `ON DUPLICATE KEY UPDATE` 汇总到 `sys_ai_usage_log`；汇总表异常不影响主表 `sys_ai_call_log`。 |
-| 数据库不可用降级 | `AsyncAuditStorage.persistGroup` | 捕获所有异常，累加 `failed` 计数并打印 WARN 日志，业务请求完全无感知。 |
+| 磁盘持久化兜底 / 双写 | `DiskAuditFileWriter` | `FALLBACK` 模式下写库失败或队满溢出自动写入 `logs/audit-fallback/audit-YYYY-MM-DD-001.jsonl`；`ALWAYS` 模式同步双写；内置单文件滚动、总容量上限淘汰与按天过期清理三道护栏。 |
+| 故障自动补录 | `DiskAuditReplayer` | `FALLBACK` 模式下后台线程 `audit-disk-replayer` 默认每 60 秒封口并扫描兜底文件，按批回写 MySQL；坏行隔离至 `corrupted/`，中途失败原子写回未成功行防止重复插入，成功后归档至 `archived/` 或删除。 |
+
+### 2.5 本地磁盘持久化与故障自动补录流程
+
+为了避免数据库短暂宕机、突发流量打满内存队列或停机写库失败导致的审计丢失，`LoggingModule` 内置了基于 **JSON Lines（`.jsonl`）** 的本地磁盘持久化与自动补录闭环：
+
+1. **两种落盘模式（`logging.audit.disk.mode`）**
+   - **`FALLBACK`（默认）**：正常只写 MySQL；仅当批量写库抛异常、内存队列满触发溢出（交由独立单线程 `audit-disk-overflow` 异步写入，不阻塞业务线程）、或服务停机排空写库失败时才写盘。
+   - **`ALWAYS`**：每次刷盘在写库的同时同步追加本地 JSONL 文件（适合离线审计归档或对接 Filebeat/ELK）；此模式下**不会**启动自动重放，避免重复入库。
+2. **文件格式与目录结构**
+   - 目录布局（默认 `logs/audit-fallback`）：
+     - `audit-YYYY-MM-DD-001.jsonl`：活跃或待补录的事件文件，每行一条 JSON（含 `schemaVersion`、`eventType`、`failedAt`、`payload`），事件在入队前已完成脱敏。
+     - `archived/`：自动补录成功后移入的归档文件（当 `delete-after-replay=false` 时）。
+     - `corrupted/`：JSON 解析失败的坏行隔离文件，防止单条坏数据阻塞整个文件补录。
+3. **三道磁盘防爆护栏（`DiskAuditFileWriter`）**
+   - **按天 + 单文件大小滚动**：跨日或达到 `max-file-size-mb`（默认 `50 MB`）自动滚动到下一序号文件（`-001` → `-002`）。
+   - **总目录配额淘汰**：超过 `max-total-size-mb`（默认 `500 MB`）时，优先删除最旧的 `archived/` 文件，再淘汰最旧的非活跃兜底文件。
+   - **过期自动清理**：自动清理超过 `max-retention-days`（默认 `7` 天）的本地历史文件。
+4. **安全自动补录（`DiskAuditReplayer`）**
+   - 补录前先调用 `sealAndListReplayableFiles()` 将当前活跃文件封口（后续新事件写入下一个序号文件），彻底消除读写并发竞争。
+   - 按 `batch-size` 逐批反序列化并分别回写 `sys_api_call_log` / `sys_ai_call_log` / `biz_audit`。
+   - 若某文件中途写库失败（DB 仍未恢复），将**尚未成功**的行原子写回原文件并中止本轮扫描，确保下轮只补录未成功部分、不重复插入已成功批次。
+   - 整文件全部补录成功后自动归档至 `archived/`（或按配置直接删除），并累加 `AuditMetrics.diskReplayed` 计数。
 
 ---
 
@@ -180,6 +234,16 @@ logging:
     retention-days: 90                    # API 日志保留天数（预留给归档任务）
     ai-retention-days: 180                # AI 日志保留天数（预留给归档任务）
     enable-usage-rollup: true             # 是否同步按天汇总 sys_ai_usage_log
+    disk:
+      enabled: true                       # 是否启用本地磁盘持久化
+      mode: FALLBACK                      # FALLBACK（失败/溢出兜底）| ALWAYS（同步落盘双写）
+      dir: logs/audit-fallback            # 本地落盘目录（含 archived/ 与 corrupted/ 子目录）
+      max-file-size-mb: 50                # 单文件滚动阈值（MB）
+      max-total-size-mb: 500              # 目录总容量上限（MB，超限自动淘汰最旧文件）
+      max-retention-days: 7               # 本地文件最长保留天数
+      replay-enabled: true                # FALLBACK 模式下是否自动重放补录至 DB
+      replay-interval-seconds: 60         # 自动重放扫描间隔（秒）
+      delete-after-replay: false          # 重放成功后：false=移入 archived/，true=直接删除
 ```
 
 ---
@@ -236,6 +300,17 @@ logging:
            .status(AiCallEvent.STATUS_DONE)
            .build());
    ```
+5. **切换双写模式或手动触发磁盘补录**
+   - 如需每次刷盘同步保留本地 JSONL 文件，在 `application.yaml` 或 Nacos 中设置 `logging.audit.disk.mode: ALWAYS`；如需完全关闭磁盘落盘，设置 `logging.audit.disk.enabled: false`。
+   - 如需在管理接口或运维任务中立即触发补录，可直接注入 `DiskAuditReplayer` 并调用：
+     ```java
+     @Autowired(required = false)
+     private DiskAuditReplayer diskAuditReplayer;
+
+     public int triggerReplay() {
+         return diskAuditReplayer != null ? diskAuditReplayer.replayNow() : 0;
+     }
+     ```
 
 ---
 
@@ -300,6 +375,7 @@ mvn -pl LoggingModule,UserModule,PracticeModule,AuthModule,AIModule -am test-com
 ### 6.2 常见问题排查
 
 - **调用接口后表里没有立刻看到数据**：默认每 `5` 秒或积满 `100` 条批量刷盘，等待 5 秒后再查；同时检查是否命中 `exclude-paths` 或标注了 `@LogIgnore`。
-- **控制台出现 `[audit] 批量写入 ... 失败` 告警**：检查是否已在 `ezpracticeexercises` 库执行 `db/migration/2026-11-11-logging-audit.sql`；此告警已降级处理，不会影响业务接口返回。
+- **控制台出现 `[audit] 批量写入 ... 失败（已落盘兜底 ...）` 告警**：检查是否已在 `ezpracticeexercises` 库执行 `db/migration/2026-11-11-logging-audit.sql` 或 MySQL 是否连通；失败事件已自动写入 `logs/audit-fallback/*.jsonl`，数据库恢复后 `DiskAuditReplayer` 会在 60 秒内自动补录回库，不会影响业务接口返回。
+- **如何确认兜底文件是否已补录完成**：查看 `logs/audit-fallback/` 下是否已无待重放 `.jsonl` 文件、对应文件是否已移入 `logs/audit-fallback/archived/`；若存在 `corrupted/` 目录则表示有非法 JSON 行被隔离，可人工核查。
 - **`user_id` / `user_name` 为 `NULL`**：请求未经过网关 JWT 校验（如登录/注册等白名单接口，或绕过网关直连下游未带 `X-User-Id`/`X-User-Name`）。
 - **业务方法抛异常回滚但日志表仍有记录**：属预期行为，审计写入使用 `PROPAGATION_REQUIRES_NEW` 独立事务，确保异常调用也能留痕。

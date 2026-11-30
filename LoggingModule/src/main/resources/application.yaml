@@ -46,3 +46,13 @@ logging:
     retention-days: 90
     ai-retention-days: 180
     enable-usage-rollup: true
+    disk:
+      enabled: true
+      mode: FALLBACK
+      dir: logs/audit-fallback
+      max-file-size-mb: 50
+      max-total-size-mb: 500
+      max-retention-days: 7
+      replay-enabled: true
+      replay-interval-seconds: 60
+      delete-after-replay: false

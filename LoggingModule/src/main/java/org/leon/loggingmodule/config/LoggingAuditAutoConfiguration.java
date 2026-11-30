@@ -10,9 +10,13 @@ import org.leon.loggingmodule.storage.AuditEventSink;
 import org.leon.loggingmodule.storage.AuditMetrics;
 import org.leon.loggingmodule.storage.JdbcAuditBatchWriter;
 import org.leon.loggingmodule.storage.LoggingFallbackSink;
+import org.leon.loggingmodule.storage.disk.DiskAuditFileWriter;
+import org.leon.loggingmodule.storage.disk.DiskAuditReplayer;
+import org.leon.loggingmodule.storage.disk.DiskMode;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
@@ -56,10 +60,40 @@ public class LoggingAuditAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "logging.audit.disk", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public DiskAuditFileWriter diskAuditFileWriter(AuditProperties properties, AuditMetrics metrics) {
+        return new DiskAuditFileWriter(properties.getDisk(), metrics);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public AsyncAuditStorage asyncAuditStorage(AuditProperties properties,
                                                AuditEventSink sink,
+                                               AuditMetrics metrics,
+                                               ObjectProvider<DiskAuditFileWriter> diskWriterProvider) {
+        return new AsyncAuditStorage(properties, sink, metrics, diskWriterProvider.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnBean(DiskAuditFileWriter.class)
+    public DiskAuditReplayer diskAuditReplayer(AuditProperties properties,
+                                               DiskAuditFileWriter fileWriter,
+                                               AuditEventSink sink,
                                                AuditMetrics metrics) {
-        return new AsyncAuditStorage(properties, sink, metrics);
+        AuditProperties.Disk disk = properties.getDisk();
+        boolean startScheduler = disk.isEnabled()
+                && disk.getMode() == DiskMode.FALLBACK
+                && disk.isReplayEnabled()
+                && sink instanceof JdbcAuditBatchWriter;
+        return new DiskAuditReplayer(
+                fileWriter,
+                sink,
+                metrics,
+                properties.getBatchSize(),
+                disk.isDeleteAfterReplay(),
+                Math.max(5, disk.getReplayIntervalSeconds()),
+                startScheduler);
     }
 
     @Bean

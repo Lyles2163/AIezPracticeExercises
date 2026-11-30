@@ -1,10 +1,14 @@
 package org.leon.loggingmodule.storage;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.leon.loggingmodule.config.AuditProperties;
 import org.leon.loggingmodule.model.AiCallEvent;
 import org.leon.loggingmodule.model.ApiCallEvent;
+import org.leon.loggingmodule.storage.disk.DiskAuditFileWriter;
+import org.leon.loggingmodule.storage.disk.DiskMode;
 
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -107,6 +111,44 @@ class AsyncAuditStorageTest {
         } finally {
             storage.shutdown();
         }
+    }
+
+    @Test
+    void queueOverflowAndAlwaysMode_persistToDisk(@TempDir Path tempDir) {
+        AuditProperties props = new AuditProperties();
+        props.setQueueCapacity(1);
+        props.setBatchSize(100);
+        props.setFlushIntervalSeconds(60);
+        props.getDisk().setDir(tempDir.toString());
+        props.getDisk().setMode(DiskMode.ALWAYS);
+
+        List<ApiCallEvent> capturedApi = Collections.synchronizedList(new ArrayList<>());
+        AuditEventSink sink = new AuditEventSink() {
+            @Override
+            public void writeApiCalls(List<ApiCallEvent> events) {
+                capturedApi.addAll(events);
+            }
+
+            @Override
+            public void writeAiCalls(List<AiCallEvent> events) {
+            }
+        };
+        AuditMetrics metrics = new AuditMetrics();
+        DiskAuditFileWriter diskWriter = new DiskAuditFileWriter(props.getDisk(), metrics);
+        AsyncAuditStorage storage = new AsyncAuditStorage(props, sink, metrics, diskWriter);
+        try {
+            // 第一条进入内存队列，第二条触发队满异步落盘
+            assertThat(storage.enqueue(sampleApiEvent("t-mem"))).isTrue();
+            assertThat(storage.enqueue(sampleApiEvent("t-overflow"))).isTrue();
+            storage.flushNow();
+        } finally {
+            storage.shutdown();
+        }
+
+        // ALWAYS 模式下内存刷盘的那条也同步写盘，加上溢出那条共 2 条落盘
+        assertThat(capturedApi).hasSize(1);
+        assertThat(metrics.getDiskWritten()).isEqualTo(2);
+        assertThat(metrics.getDropped()).isZero();
     }
 
     private static ApiCallEvent sampleApiEvent(String traceId) {

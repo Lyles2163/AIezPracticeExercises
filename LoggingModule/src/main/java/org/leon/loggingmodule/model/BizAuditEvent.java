@@ -2,6 +2,7 @@ package org.leon.loggingmodule.model;
 
 import lombok.Builder;
 import lombok.Value;
+import lombok.extern.jackson.Jacksonized;
 
 import java.time.LocalDateTime;
 
@@ -10,6 +11,7 @@ import java.time.LocalDateTime;
  */
 @Value
 @Builder
+@Jacksonized
 public class BizAuditEvent implements AuditEvent {
 
     String traceId;
