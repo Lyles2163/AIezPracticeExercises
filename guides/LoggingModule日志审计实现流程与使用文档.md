@@ -1,211 +1,203 @@
-# LoggingModule 日志审计与 AI 使用记录实现流程与使用文档
+# LoggingModule 日志审计实现流程与使用指南
 
-> 对应设计文档：`docs/superpowers/sdd/2026-11-11-logging-module-design.md`  
-> 适用范围：`LoggingModule`（核心实现）、`UserModule`（轨道 A 试点）、`AIModule`（轨道 A + 轨道 B 埋点），以及后续接入的 `PracticeModule`、`AuthModule`。
+> 设计依据：`docs/superpowers/sdd/2026-11-11-logging-module-design.md`  
+> 数据库迁移：`db/migration/2026-11-11-logging-audit.sql`  
+> 已接入模块：`UserModule`、`PracticeModule`、`AuthModule`、`AIModule`
 
 ---
 
-## 一、模块定位与整体架构
+## 一、模块定位与双形态打包
 
-`LoggingModule` 采用**双形态打包**设计：
-1. **Starter / 库形态（`LoggingModule-0.0.1-SNAPSHOT.jar`）**：被业务微服务以 Maven 依赖引入，通过 Spring Boot `AutoConfiguration.imports` 自动装配切面、收集器、记录器与异步批量写库链路；`maven-jar-plugin` 已排除 `application.yaml`，避免覆盖业务模块自身配置。
-2. **独立服务形态（`LoggingModule-0.0.1-SNAPSHOT-exec.jar`）**：端口 `8104`，Nacos 服务名 `logging-server`，可单独启动部署。
+`LoggingModule` 同时承担**基础依赖库（Starter）**与**独立服务**两种角色：
 
-### 1.1 整体数据流
+1. **库形态（`LoggingModule-0.0.1-SNAPSHOT.jar`）**：被各业务微服务通过 Maven 依赖引入；通过 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 自动加载 `LoggingAuditAutoConfiguration`，无需在业务模块做额外 Bean 注册。`maven-jar-plugin` 已排除 `application.yaml`，避免污染业务微服务的端口和应用名。
+2. **独立服务形态（`LoggingModule-0.0.1-SNAPSHOT-exec.jar`）**：端口 `8104`，Nacos 应用名 `logging-server`，可独立部署启动。
 
-```mermaid
-flowchart LR
-    C[客户端请求] --> GW[GatewayModule<br/>JwtAuthGlobalFilter<br/>注入 X-User-Id / X-User-Name / X-Internal-Token]
-    GW --> CTRL[微服务 Controller]
-
-    CTRL -->|轨道 A: ApiCallAuditAspect @Around| COL[AuditEventCollector<br/>提取请求上下文 + SensitiveDataMasker 脱敏]
-    COL --> REC[AuditRecorder]
-
-    CTRL --> BIZ[业务 Service]
-    BIZ -->|轨道 B: AIModule 显式埋点<br/>ChatStream / ImageGen / RAG| REC
-    BIZ -->|轨道 C: @LogBiz 切面| REC
-
-    REC -->|offer < 1ms| Q[AsyncAuditStorage<br/>有界内存队列 LinkedBlockingQueue]
-    Q -->|每 100 条 或 每 5 秒| SINK{AuditEventSink}
-    SINK -->|有 DataSource| JDBC[JdbcAuditBatchWriter<br/>PROPAGATION_REQUIRES_NEW 独立事务]
-    SINK -->|无 DataSource| FB[LoggingFallbackSink<br/>日志兜底]
-
-    JDBC --> T1[(sys_api_call_log)]
-    JDBC --> T2[(sys_ai_call_log)]
-    JDBC --> T3[(sys_ai_usage_log)]
-```
-
-### 1.2 核心代码结构
+### 核心包结构
 
 ```text
 LoggingModule/src/main/java/org/leon/loggingmodule/
-├── LoggingModuleApplication.java               # 独立启动入口
+├── LoggingModuleApplication.java               # 独立服务启动类
 ├── annotation/
-│   ├── LogIgnore.java                          # 逃生舱：标注类/方法跳过轨道 A
+│   ├── LogIgnore.java                          # 逃生舱：跳过轨道 A 自动记录
 │   └── LogBiz.java                             # 轨道 C：敏感业务操作注解
 ├── config/
-│   ├── AuditProperties.java                    # logging.audit.* 配置绑定
-│   └── LoggingAuditAutoConfiguration.java      # Spring Boot 自动装配
+│   ├── AuditProperties.java                    # logging.audit.* 配置属性绑定
+│   └── LoggingAuditAutoConfiguration.java      # Spring Boot 自动装配入口
 ├── model/
-│   ├── AuditEvent.java                         # sealed 顶层事件接口
-│   ├── ApiCallEvent.java                       # 轨道 A 事件（对应 sys_api_call_log）
-│   ├── AiCallEvent.java                        # 轨道 B 事件（对应 sys_ai_call_log）
+│   ├── AuditEvent.java                         # sealed 顶层审计事件接口
+│   ├── ApiCallEvent.java                       # 轨道 A 事件（映射 sys_api_call_log）
+│   ├── AiCallEvent.java                        # 轨道 B 事件（映射 sys_ai_call_log）
 │   └── BizAuditEvent.java                      # 轨道 C 事件
 ├── collector/
-│   ├── SensitiveDataMasker.java                # 敏感字段/手机号/邮箱/身份证/Bearer 脱敏
-│   └── AuditEventCollector.java                # HTTP 头、IP、耗时、状态码、错误码采集
+│   ├── SensitiveDataMasker.java                # 敏感参数与文本脱敏器
+│   └── AuditEventCollector.java                # 请求头、IP、耗时、状态码、错误码采集器
 ├── recorder/
-│   └── AuditRecorder.java                      # 轨道 A/B/C 统一异步记录入口（含 noop()）
+│   └── AuditRecorder.java                      # 轨道 A/B/C 统一异步记录门面（提供 noop()）
 ├── aspect/
 │   ├── ApiCallAuditAspect.java                 # 轨道 A：Controller 边界 @Around 切面
 │   └── BizLogAspect.java                       # 轨道 C：@LogBiz @Around 切面
 ├── storage/
 │   ├── AuditMetrics.java                       # received / dropped / persisted / failed 计数器
-│   ├── AuditEventSink.java                     # 批量写入接口
-│   ├── JdbcAuditBatchWriter.java               # 独立事务批量写库 + 日汇总 upsert
-│   ├── LoggingFallbackSink.java                # 无数据源兜底实现
-│   └── AsyncAuditStorage.java                  # 有界队列 + 定时/批量刷盘 + 故障降级
+│   ├── AuditEventSink.java                     # 批量写入抽象接口
+│   ├── JdbcAuditBatchWriter.java               # 独立事务批量入库 + AI 用量日汇总 upsert
+│   ├── LoggingFallbackSink.java                # 无 DataSource 环境的日志兜底实现
+│   └── AsyncAuditStorage.java                  # 有界内存队列 + 定时/批量刷盘 + 故障降级
 └── exception/
-    └── AuditLoggingException.java              # 内部异常（绝不向业务抛出）
+    └── AuditLoggingException.java              # 日志模块内部异常（绝不向业务抛出）
 ```
 
 ---
 
-## 二、三轨实现流程详解
+## 二、日志记录完整实现流程
 
-### 2.1 轨道 A：Controller 层全量接口自动记录（AOP）
+### 2.1 启动装配流程（AutoConfiguration）
 
-由 `ApiCallAuditAspect` 自动拦截 `org.leon..*` 包下所有带 `@RestController` / `@Controller` 且标注了 `@RequestMapping`、`@GetMapping`、`@PostMapping`、`@PutMapping`、`@DeleteMapping`、`@PatchMapping` 的方法。
+当任意微服务引入 `LoggingModule` 依赖并启动时，Spring Boot 自动执行 `LoggingAuditAutoConfiguration`（受 `logging.audit.enabled=true` 控制，默认开启），依次注册以下 Bean（全部带 `@ConditionalOnMissingBean`，支持业务覆盖）：
 
-**执行步骤：**
-1. 检查总开关 `logging.audit.enabled`；为 `false` 直接放行。
-2. 检查方法或类上是否标注 `@LogIgnore`；有则直接放行。
-3. 使用 `AntPathMatcher` 校验 `request.getRequestURI()` 是否命中 `exclude-paths`（默认排除 `/actuator/**`、`/error`、`/swagger-ui/**`、`/v3/api-docs/**`）。
-4. 按 `sample-rate` 采样（默认 `1.0` 全量）。
-5. 记录开始时间 `System.nanoTime()`，执行 `joinPoint.proceed()`；若业务抛异常则捕获用于采集错误码与脱敏错误信息，随后**原样重新抛出**。
-6. 在 `finally` 中通过 `AuditEventCollector.collectApiCall(...)` 组装 `ApiCallEvent` 并调用 `AuditRecorder.recordApiCall(...)` 入队。所有审计逻辑均包裹在 `try/catch` 内，审计异常绝不影响业务返回。
+1. `SensitiveDataMasker`：按 `logging.audit.sensitive-fields` 与内置正则做脱敏。
+2. `AuditMetrics`：维护 `received`、`dropped`、`persisted`、`failed` 四个 `AtomicLong` 计数器。
+3. `AuditEventSink`：
+   - 若上下文存在 `DataSource` → 创建 `JdbcAuditBatchWriter`（使用独立 `JdbcTemplate` + `DataSourceTransactionManager` + `PROPAGATION_REQUIRES_NEW`）。
+   - 若上下文无 `DataSource`（如单元测试切片）→ 自动降级为 `LoggingFallbackSink`，仅输出结构化摘要日志。
+4. `AsyncAuditStorage`：初始化容量为 `queue-capacity`（默认 `10000`）的 `LinkedBlockingQueue` 与单线程后台定时刷盘线程 `audit-log-flusher`。
+5. `AuditEventCollector`：绑定当前服务的 `spring.application.name` 作为 `target_service`。
+6. `AuditRecorder`：封装校验、补全 `traceId`/`userId`/`userName`、脱敏 `errorMsg` 并提交至 `AsyncAuditStorage`。
+7. `ApiCallAuditAspect` & `BizLogAspect`：注册轨道 A 与轨道 C 两个 Spring AOP 切面。
 
-**字段来源映射：**
+---
 
-| 数据库字段 | 提取来源 | 说明 |
+### 2.2 端到端时序流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Client as 客户端
+    participant GW as GatewayModule
+    participant AOP as ApiCallAuditAspect / BizLogAspect
+    participant Ctrl as 微服务 Controller / Service
+    participant Col as AuditEventCollector + Masker
+    participant Rec as AuditRecorder
+    participant Q as AsyncAuditStorage (有界队列)
+    participant Sink as JdbcAuditBatchWriter (REQUIRES_NEW)
+    participant DB as MySQL (ezpracticeexercises)
+
+    Client->>GW: HTTPS 请求 (携带 JWT)
+    GW->>Ctrl: 校验 JWT 后注入 X-User-Id / X-User-Name / X-Internal-Token
+    activate AOP
+    Note over AOP: 检查 enabled / @LogIgnore / exclude-paths / sample-rate
+    AOP->>Ctrl: joinPoint.proceed()
+    alt AIModule 对话/生图/RAG（轨道 B）
+        Ctrl->>Rec: recordAiCall(AiCallEvent)
+        Rec->>Q: offer(AiCallEvent) < 1ms
+    end
+    Ctrl-->>AOP: 返回结果或抛出异常
+    AOP->>Col: collectApiCall(request, response, result, error, costMs)
+    Col-->>AOP: 脱敏后的 ApiCallEvent
+    AOP->>Rec: recordApiCall(ApiCallEvent)
+    Rec->>Q: offer(ApiCallEvent) < 1ms
+    deactivate AOP
+    Ctrl-->>Client: 原样返回响应或异常（不受审计影响）
+
+    loop 每 5 秒 或 队列满 100 条 或 @PreDestroy
+        Q->>Q: drainTo(batch, batchSize) 并按事件类型分组
+        Q->>Sink: writeApiCalls / writeAiCalls / writeBizAudits
+        Sink->>DB: 独立事务 batchUpdate 写入 sys_api_call_log / sys_ai_call_log / sys_ai_usage_log
+    end
+```
+
+---
+
+### 2.3 三轨采集机制详解
+
+#### 轨道 A：Controller 层全量接口自动记录（`ApiCallAuditAspect`）
+- **切点范围**：`within(org.leon..*)` 且类标注 `@RestController` 或 `@Controller`，且方法标注 `@RequestMapping` / `@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping`。
+- **过滤链**：总开关 `enabled` → `@LogIgnore`（方法或类级）→ `exclude-paths`（Ant 风格/前缀匹配）→ `sample-rate` 采样率。
+- **采集字段**：
+  - `trace_id` / `span_id`：取自 `X-Trace-Id` / `X-Span-Id`，缺失自动生成。
+  - `user_id` / `user_name`：取自网关注入的 `X-User-Id` / `X-User-Name`；白名单/未登录请求为 `NULL`。
+  - `source_service` / `target_service`：优先 `X-Source-Service`，有 `X-Internal-Token` 默认 `gateway`，否则 `direct`；目标为 `spring.application.name`。
+  - `remote_addr`：按 `X-Forwarded-For` 首跳 → `X-Real-IP` → `request.getRemoteAddr()` 依次回溯。
+  - `request_uri`、`error_msg`：强制经过 `SensitiveDataMasker` 脱敏并截断。
+  - `status_code` / `error_code` / `cost_ms`：记录 HTTP 状态码、业务返回体 `code` 或异常类名、执行耗时（毫秒）。
+- **异常透传**：切面捕获业务异常仅用于记录失败日志，随后原样 `throw ex`；审计自身逻辑全包在 `try/catch` 内，绝不干扰主链路。
+
+#### 轨道 B：AI 用量显式埋点（`AuditRecorder.recordAiCall`）
+由于 Token 用量仅在流式响应结束帧或上游接口返回后才可知，且需关联 `conversation_id`、`message_id`、`provider`、`upstream_model`，因此由 `AIModule` 在业务终点显式调用：
+- **流式对话（`ChatStreamService`）**：在 HTTP 线程的 `subscribeAsync` 中预先捕获 `traceId`、`userId`、`provider`、`modelKey`、`upstreamModel` 和起始时间（避免切换异步线程后丢失请求头），并在四个终态（`onComplete` → `done`、`onError` → `failed`、`truncate` → `truncated`、线程池拒绝 → `failed`）落库。`total_tokens = prompt_tokens + completion_tokens`（`reasoning_tokens` 属于输出拆分，不重复累加）。
+- **AI 生图（`ImageGenService.generate`）**：MinIO 上传完成后记录 `service_type = IMAGE`、`status = done`；异常时记录 `failed` 并脱敏错误原因。
+- **RAG 检索（`RetrievalService.searchKnowledge`）**：混合检索完成后记录 `service_type = RAG`、`status = done`；异常时记录 `failed`。
+
+#### 轨道 C：业务敏感操作审计（`@LogBiz` + `BizLogAspect`）
+- 拦截标注了 `@LogBiz(value = "...", type = "...")` 的方法，记录操作人、`bizType`、`bizDesc`、`handlerMethod`、`success`、`errorMsg`、`costMs`。
+
+---
+
+### 2.4 异步落库、独立事务与故障降级
+
+| 机制 | 实现类 | 行为说明 |
 |---|---|---|
-| `trace_id` / `span_id` | 请求头 `X-Trace-Id` / `X-Span-Id` | 缺失时自动生成 UUID / 16 位十六进制 |
-| `user_id` / `user_name` | 请求头 `X-User-Id` / `X-User-Name` | 由网关 `JwtAuthGlobalFilter` 注入，未登录为 `NULL` |
-| `source_service` | 请求头 `X-Source-Service` | 缺失时有 `X-Internal-Token` 记 `gateway`，否则记 `direct` |
-| `target_service` | `spring.application.name` | 被调微服务名 |
-| `request_uri` | `requestURI + queryString` | 经 `SensitiveDataMasker.maskUri` 脱敏并截断至 512 字符 |
-| `remote_addr` | `X-Forwarded-For` 首跳 → `X-Real-IP` → `remoteAddr` | 还原真实客户端 IP |
-| `status_code` / `error_code` / `error_msg` | `HttpServletResponse` + 返回值/异常 | 反射读取业务返回体 `getCode()/getMsg()` 或异常信息并脱敏 |
+| 非阻塞入队 | `AsyncAuditStorage.enqueue` | `LinkedBlockingQueue.offer()`，目标 `< 1 ms`；队列满时丢弃新事件并累加 `dropped` 计数，绝不阻塞业务线程。 |
+| 批量/定时刷盘 | `AsyncAuditStorage` | 队列达到 `batch-size`（默认 100）立即触发刷盘；后台线程每 `flush-interval-seconds`（默认 5 秒）刷盘；停机 `@PreDestroy` 自动排空队列。 |
+| 独立事务边界 | `JdbcAuditBatchWriter` | 使用独立 `DataSourceTransactionManager` + `TransactionTemplate(PROPAGATION_REQUIRES_NEW)`：业务回滚不撤销审计记录，审计写库失败也不回滚业务。 |
+| 按天用量汇总 | `JdbcAuditBatchWriter.writeAiCalls` | 开启 `enable-usage-rollup=true` 时，自动 `ON DUPLICATE KEY UPDATE` 汇总到 `sys_ai_usage_log`；汇总表异常不影响主表 `sys_ai_call_log`。 |
+| 数据库不可用降级 | `AsyncAuditStorage.persistGroup` | 捕获所有异常，累加 `failed` 计数并打印 WARN 日志，业务请求完全无感知。 |
 
 ---
 
-### 2.2 轨道 B：AI 用量显式埋点（AIModule）
+## 三、脱敏规则与配置项
 
-AI Token 用量只在流式结束帧或上游返回后才可知，且需要关联 `conversation_id` / `message_id` / `provider` / `upstream_model`，因此在 `AIModule` 的三个业务终点显式调用 `AuditRecorder.recordAiCall(AiCallEvent)`：
-
-1. **流式对话（`ChatStreamService`）**
-   - 在 `subscribeAsync(...)`（仍在 HTTP 请求线程）捕获 `X-Trace-Id`、`X-User-Id`、`provider`、`modelKey`、`upstreamModel` 与起始时间戳，存入 `ConcurrentHashMap<Long, StreamAuditMeta>`（按 `messageId` 索引），避免进入异步线程池后丢失请求头。
-   - 四个终态出口均会取出元数据并写入一条 `sys_ai_call_log`（`service_type = "CHAT"`）：
-     - `onComplete`：`status = "done"`，记录 `promptTokens`、`completionTokens`、`reasoningTokens`、`totalTokens = prompt + completion`（**不累加** `reasoningTokens`）。
-     - `onError`：`status = "failed"`，记录脱敏后的 `errorMsg`。
-     - `truncate`（用户主动 stop / 客户端断连 / 超时）：`status = "truncated"`，记录 `stopReason`。
-     - 线程池拒绝（`RejectedExecutionException`）：`status = "failed"`。
-2. **AI 生图（`ImageGenService.generate`）**
-   - 成功上传 MinIO 后记录 `service_type = "IMAGE"`、`status = "done"`、`provider`、`modelKey`、`upstreamModel`、`costMs`。
-   - 发生异常时记录 `status = "failed"` 及脱敏后的 `errorMsg`，再原样抛出异常。
-3. **RAG 检索（`RetrievalService.searchKnowledge`）**
-   - 混合检索返回后记录 `service_type = "RAG"`、`status = "done"`、`userName = options.ownerName()`、`costMs`。
-   - 检索异常时记录 `status = "failed"` 及脱敏后的 `errorMsg`，再原样抛出异常。
-
-> 所有被改造的 Service 均保留原有构造函数重载（默认注入 `AuditRecorder.noop()`），确保现有单元测试零破坏。
-
----
-
-### 2.3 轨道 C：业务敏感操作注解（`@LogBiz`）
-
-在需要审计的关键业务方法（如注册、提交判题、修改密码）上标注：
-
-```java
-@LogBiz(value = "提交判题", type = "OJ_SUBMIT")
-public SubmitResult submit(SubmitRequest req) {
-    ...
-}
-```
-
-`BizLogAspect` 会自动记录 `traceId`、`userId`、`userName`、`targetService`、`bizType`、`bizDesc`、`handlerMethod`、`success`、`errorMsg`、`costMs`。
-
----
-
-## 三、异步批量写入、独立事务与降级机制
-
-### 3.1 异步缓冲与刷盘（`AsyncAuditStorage`）
-- **非阻塞入队**：调用 `LinkedBlockingQueue.offer(event)`，耗时 `< 1 ms`。
-- **队满策略**：默认丢弃新事件，累加 `dropped` 计数并打印 WARN 日志，绝不阻塞业务线程。
-- **双触发刷盘**：
-  1. 队列长度达到 `batch-size`（默认 `100`）时立即触发异步刷盘；
-  2. 后台单线程定时调度器每 `flush-interval-seconds`（默认 `5` 秒）刷盘一次；
-  3. 应用关闭时通过 `@PreDestroy` 自动将内存残余事件刷盘后优雅退出。
-
-### 3.2 独立事务边界（`JdbcAuditBatchWriter`）
-- 使用独立 `DataSourceTransactionManager` + `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` 执行 `JdbcTemplate.batchUpdate(...)`。
-- **业务事务回滚不会撤销审计记录**；审计写库异常也不会导致业务事务回滚。
-- 当 `logging.audit.enable-usage-rollup=true` 且事件含 `userId`、`userName`、`modelKey` 与正数 `totalTokens` 时，自动执行 `INSERT ... ON DUPLICATE KEY UPDATE` 累加到 `sys_ai_usage_log`（扩展汇总表写入异常会被捕获忽略，不影响 `sys_ai_call_log` 主表）。
-
-### 3.3 故障降级与运维指标
-- 若审计数据库宕机或建表未执行，`AsyncAuditStorage` 会捕获全部异常、累加 `failed` 计数并输出内部日志，业务请求完全不受影响。
-- 若应用上下文不存在 `DataSource`（如单元测试切片或纯网关服务），自动装配切换为 `LoggingFallbackSink`，仅输出结构化摘要日志。
-- `AuditMetrics` 提供四个计数器：
-  - `received`（总入队数）
-  - `dropped`（队满丢弃数）
-  - `persisted`（成功落库数）
-  - `failed`（写库失败数）
-
----
-
-## 四、脱敏规则与配置说明
-
-### 4.1 脱敏规则（`SensitiveDataMasker`）
-- **URI 查询参数与键值对**：命中 `sensitive-fields` 列表的键统一替换为 `***`。
-- **手机号**：保留前三后四（如 `138****1234`）。
-- **邮箱**：保留前缀首字符（如 `l***@example.com`）。
-- **身份证号**：保留前四后四（如 `1101**********123X`）。
-- **Bearer Token**：`Bearer ***`。
+### 3.1 内置脱敏规则（`SensitiveDataMasker`）
+- **敏感键名**：URI 查询参数与文本键值对中命中 `sensitive-fields` 的字段统一替换为 `***`。
+- **手机号**：保留前三后四（`13812345678` → `138****5678`）。
+- **邮箱**：保留首字符（`leon@example.com` → `l***@example.com`）。
+- **身份证号**：保留前四后四（`11010119900101123X` → `1101**********123X`）。
+- **Bearer 凭据**：`Bearer xxx` → `Bearer ***`。
 - **姓名脱敏**：`maskName("张三丰")` → `张**`。
 
-### 4.2 配置项（Nacos / `application.yaml`）
+### 3.2 Nacos / `application.yaml` 配置模板
 
 ```yaml
 logging:
   audit:
-    enabled: true                         # 总开关（默认 true）
-    exclude-paths:                        # 排除路径（支持 Ant 风格或前缀）
+    enabled: true                         # 总开关
+    exclude-paths:                        # 排除路径（支持 Ant 模式与前缀）
       - /actuator/**
       - /error
       - /swagger-ui/**
       - /v3/api-docs/**
-    sample-rate: 1.0                      # 采样率 0.0 ~ 1.0
-    sensitive-fields:                     # 脱敏字段名列表
+    sample-rate: 1.0                      # 采样率 0.0~1.0（1.0=全量）
+    sensitive-fields:                     # 需要脱敏的字段名
       - password
       - token
       - authorization
       - smsCode
       - idCard
       - phone
-    queue-capacity: 10000                 # 有界队列容量
-    batch-size: 100                       # 单批写入条数
+    queue-capacity: 10000                 # 有界内存队列容量
+    batch-size: 100                       # 单批写库条数
     flush-interval-seconds: 5             # 定时刷盘间隔（秒）
-    retention-days: 90                    # API 日志保留天数（预留）
-    ai-retention-days: 180                # AI 日志保留天数（预留）
+    retention-days: 90                    # API 日志保留天数（预留给归档任务）
+    ai-retention-days: 180                # AI 日志保留天数（预留给归档任务）
     enable-usage-rollup: true             # 是否同步按天汇总 sys_ai_usage_log
 ```
 
 ---
 
-## 五、快速接入与使用指南
+## 四、使用方法与各模块接入清单
 
-### 5.1 给新微服务接入轨道 A（如 `PracticeModule` / `AuthModule`）
+### 4.1 已接入模块一览
 
-1. 在目标模块的 `pom.xml` 中添加依赖：
+| 模块 | 依赖文件 | 生效轨道 | 已标注接口 / 埋点位置 |
+|---|---|---|---|
+| **UserModule** | `UserModule/pom.xml` | 轨道 A + 轨道 C | `UserController#delete`（`@LogBiz(type = "USER_DELETE")`） |
+| **PracticeModule** | `PracticeModule/pom.xml` | 轨道 A + 轨道 C | `OjController#submit`（`OJ_SUBMIT`）、`PracticeAnswerController#submit`（`PRACTICE_SUBMIT`） |
+| **AuthModule** | `AuthModule/pom.xml` | 轨道 A + 轨道 C | `AuthController#login`（`AUTH_LOGIN`）、`logout`（`AUTH_LOGOUT`）、`register`（`AUTH_REGISTER`） |
+| **AIModule** | `AIModule/pom.xml` | 轨道 A + 轨道 B + `@LogIgnore` | `ChatStreamService`（`CHAT`）、`ImageGenService`（`IMAGE`）、`RetrievalService`（`RAG`）、`KbPingController#ping`（`@LogIgnore`） |
+
+### 4.2 新模块快速接入
+
+1. **添加 Maven 依赖**（零代码改动即可启用轨道 A）：
    ```xml
    <dependency>
        <groupId>org.leon</groupId>
@@ -213,59 +205,66 @@ logging:
        <version>0.0.1-SNAPSHOT</version>
    </dependency>
    ```
-2. 无需修改任何 Controller 代码，启动后即自动通过 `LoggingAuditAutoConfiguration` 生效。
-3. 如某个高频心跳或健康检查接口不想被记录，直接在类或方法上加 `@LogIgnore`：
+2. **跳过无需记录的接口（健康检查 / 高频心跳）**：
    ```java
    @LogIgnore
-   @GetMapping("/health")
-   public String health() {
-       return "ok";
+   @GetMapping("/ping")
+   public Result<String> ping() {
+       return Result.success("pong");
    }
    ```
+3. **标记敏感业务操作（轨道 C）**：
+   ```java
+   @LogBiz(value = "提交OJ判题", type = "OJ_SUBMIT")
+   @PostMapping("/submit")
+   public Result<OjSubmitVO> submit(...) { ... }
+   ```
+4. **新增自定义 AI 埋点（轨道 B）**：
+   ```java
+   @Autowired(required = false)
+   private AuditRecorder auditRecorder = AuditRecorder.noop();
 
-### 5.2 在业务中扩展新的 AI 用量埋点（轨道 B）
-
-注入 `AuditRecorder` 并在调用结束后记录：
-
-```java
-auditRecorder.recordAiCall(AiCallEvent.builder()
-        .userName(userName)
-        .serviceType("EVAL")          // 可扩展新类型，无需改表结构
-        .provider("deepseek")
-        .modelKey("deepseek-chat")
-        .upstreamModel("deepseek-chat")
-        .promptTokens(promptTokens)
-        .completionTokens(completionTokens)
-        .costMs(costMs)
-        .status(AiCallEvent.STATUS_DONE)
-        .build());
-```
+   auditRecorder.recordAiCall(AiCallEvent.builder()
+           .userName(userName)
+           .serviceType("EVAL")          // 可扩展任意服务类型，无需改表
+           .provider("deepseek")
+           .modelKey("deepseek-chat")
+           .upstreamModel("deepseek-chat")
+           .promptTokens(promptTokens)
+           .completionTokens(completionTokens)
+           .costMs(costMs)
+           .status(AiCallEvent.STATUS_DONE)
+           .build());
+   ```
 
 ---
 
-## 六、数据库初始化与常用查询 SQL
+## 五、数据库初始化与常用查询
 
-### 6.1 执行建表迁移脚本
+### 5.1 建表脚本（首次部署必做）
 
-首次部署或本地联调前，对本地 MySQL `ezpracticeexercises` 库手工执行一次：
+对本地 MySQL `ezpracticeexercises` 执行一次：
 
 ```sql
 SOURCE db/migration/2026-11-11-logging-audit.sql;
 ```
 
-### 6.2 常用审计查询
+该脚本会创建三张表：`sys_api_call_log`、`sys_ai_call_log`、`sys_ai_usage_log`（无 `IF NOT EXISTS`，重复执行报错属刻意设计，防止表结构漂移）。
+
+### 5.2 常用审计查询 SQL
 
 ```sql
--- 1. 查看某用户最近 20 次接口调用
-SELECT create_time, trace_id, target_service, http_method, request_uri, status_code, cost_ms, error_msg
+-- 1. 查看指定用户最近 20 条接口调用记录
+SELECT create_time, trace_id, target_service, http_method, request_uri,
+       status_code, error_code, error_msg, cost_ms
 FROM sys_api_call_log
 WHERE user_name = 'leon'
 ORDER BY create_time DESC
 LIMIT 20;
 
--- 2. 按天与模型统计 AI Token 消耗（直接查调用明细）
+-- 2. 按天、服务类型、模型统计 AI 调用次数与 Token 消耗
 SELECT DATE(create_time) AS stat_date, service_type, model_key,
-       COUNT(*) AS call_cnt,
+       COUNT(*) AS calls,
        SUM(prompt_tokens) AS prompt_sum,
        SUM(completion_tokens) AS completion_sum,
        SUM(total_tokens) AS total_sum
@@ -274,7 +273,7 @@ WHERE status = 'done'
 GROUP BY DATE(create_time), service_type, model_key
 ORDER BY stat_date DESC, total_sum DESC;
 
--- 3. 查询按用户按天的 Token 汇总表
+-- 3. 查看按用户按天汇总表
 SELECT stat_date, user_id, user_name, service_type, model_key, total_tokens
 FROM sys_ai_usage_log
 ORDER BY stat_date DESC, total_tokens DESC
@@ -283,25 +282,24 @@ LIMIT 50;
 
 ---
 
-## 七、构建、测试与排查
+## 六、构建验证与常见问题排查
 
-### 7.1 运行测试（JDK 21）
+### 6.1 本地验证命令（JDK 21）
 
 ```powershell
-# 运行 LoggingModule 全量单测（含 H2 独立事务批量写库测试）并打包
+# 1. 运行 LoggingModule 全量单测（含脱敏、异步队列降级、H2 独立事务批量写库、AOP 切面）并打包
 mvn -pl LoggingModule -am test package
 
-# 运行 AIModule 轨道 B 埋点及相关单测
+# 2. 运行 AIModule 轨道 B 埋点及相关单测
 mvn -pl AIModule -am test -Dtest=AiAuditRecordingTest,ChatStreamServiceTest,ChatStreamWriteCountTest,ImageGenServiceTest -Dsurefire.failIfNoSpecifiedTests=false
 
-# 验证 UserModule 试点编译
-mvn -pl UserModule -am test-compile
+# 3. 联合校验全部已接入模块编译
+mvn -pl LoggingModule,UserModule,PracticeModule,AuthModule,AIModule -am test-compile
 ```
 
-### 7.2 常见问题排查
-- **接口调用了但 `sys_api_call_log` 没数据**：
-  1. 检查 `logging.audit.enabled` 是否为 `true`、路径是否命中 `exclude-paths`、方法是否标注了 `@LogIgnore`；
-  2. 默认异步刷盘周期为 5 秒（或满 100 条），等待 5 秒后再查库；
-  3. 检查控制台是否有 `[audit] 批量写入 sys_api_call_log 失败` 告警（通常是未执行 `2026-11-11-logging-audit.sql` 建表）。
-- **`user_id` / `user_name` 为 `NULL`**：说明请求未经过网关 JWT 校验（如白名单路径或直连下游未携带 `X-User-Id` / `X-User-Name` 请求头），属预期行为。
-- **业务回滚后审计表仍有记录**：属刻意设计（`PROPAGATION_REQUIRES_NEW` 独立事务），用于保留失败/异常调用的完整审计痕迹。
+### 6.2 常见问题排查
+
+- **调用接口后表里没有立刻看到数据**：默认每 `5` 秒或积满 `100` 条批量刷盘，等待 5 秒后再查；同时检查是否命中 `exclude-paths` 或标注了 `@LogIgnore`。
+- **控制台出现 `[audit] 批量写入 ... 失败` 告警**：检查是否已在 `ezpracticeexercises` 库执行 `db/migration/2026-11-11-logging-audit.sql`；此告警已降级处理，不会影响业务接口返回。
+- **`user_id` / `user_name` 为 `NULL`**：请求未经过网关 JWT 校验（如登录/注册等白名单接口，或绕过网关直连下游未带 `X-User-Id`/`X-User-Name`）。
+- **业务方法抛异常回滚但日志表仍有记录**：属预期行为，审计写入使用 `PROPAGATION_REQUIRES_NEW` 独立事务，确保异常调用也能留痕。
