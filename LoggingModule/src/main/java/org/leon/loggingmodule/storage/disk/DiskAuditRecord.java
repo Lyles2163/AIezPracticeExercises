@@ -1,18 +1,13 @@
 package org.leon.loggingmodule.storage.disk;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
 /**
  * JSONL 磁盘文件单行包装结构。
+ * 使用显式构造器与 getter/setter，不依赖 IDE 注解处理器即可直接被解析与序列化。
  */
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
 public class DiskAuditRecord {
 
     public static final int CURRENT_SCHEMA_VERSION = 1;
@@ -24,4 +19,46 @@ public class DiskAuditRecord {
     private String eventType;
     private LocalDateTime failedAt;
     private JsonNode payload;
+
+    public DiskAuditRecord() {
+    }
+
+    public DiskAuditRecord(int schemaVersion, String eventType, LocalDateTime failedAt, JsonNode payload) {
+        this.schemaVersion = schemaVersion;
+        this.eventType = eventType;
+        this.failedAt = failedAt;
+        this.payload = payload;
+    }
+
+    public int getSchemaVersion() {
+        return schemaVersion;
+    }
+
+    public void setSchemaVersion(int schemaVersion) {
+        this.schemaVersion = schemaVersion;
+    }
+
+    public String getEventType() {
+        return eventType;
+    }
+
+    public void setEventType(String eventType) {
+        this.eventType = eventType;
+    }
+
+    public LocalDateTime getFailedAt() {
+        return failedAt;
+    }
+
+    public void setFailedAt(LocalDateTime failedAt) {
+        this.failedAt = failedAt;
+    }
+
+    public JsonNode getPayload() {
+        return payload;
+    }
+
+    public void setPayload(JsonNode payload) {
+        this.payload = payload;
+    }
 }
