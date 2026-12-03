@@ -16,7 +16,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class DiskAuditFileWriterTest {
+class
+DiskAuditFileWriterTest {
 
     @TempDir
     Path tempDir;
