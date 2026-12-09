@@ -1,7 +1,10 @@
 package org.leon.usermodule.service;
 
 import org.leon.usermodule.pojo.Users;
+import org.leon.usermodule.pojo.UserProfileUpdateReq;
+import org.leon.usermodule.pojo.vo.UserMeVO;
 import com.baomidou.mybatisplus.spring.service.IService;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -17,4 +20,10 @@ public interface UsersService extends IService<Users> {
     void deleteById(Integer id);
 
     List<Users> getUserInfo(Integer userId);
+
+    UserMeVO getProfile(Long userId, String username);
+
+    UserMeVO updateProfile(Long userId, String username, UserProfileUpdateReq req);
+
+    String updateAvatar(Long userId, String username, MultipartFile file);
 }

@@ -2,13 +2,21 @@ package org.leon.usermodule.service.impl;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import org.leon.usermodule.mapper.UserProfileExtMapper;
+import org.leon.usermodule.mapper.UserProfileRow;
 import org.leon.usermodule.pojo.Users;
+import org.leon.usermodule.pojo.UserProfileUpdateReq;
+import org.leon.usermodule.pojo.vo.UserMeVO;
+import org.leon.usermodule.service.UserAvatarStorage;
 import org.leon.usermodule.service.UsersService;
 import org.leon.usermodule.mapper.UsersMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
 * @author Administrator
@@ -18,8 +26,16 @@ import java.util.List;
 @Service
 public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
     implements UsersService {
+    private static final Pattern CN_MOBILE = Pattern.compile("^1[3-9]\\d{9}$");
+
     @Autowired
     private UsersMapper usersMapper;
+
+    @Autowired
+    private UserProfileExtMapper userProfileExtMapper;
+
+    @Autowired
+    private UserAvatarStorage userAvatarStorage;
 
     @Override
     public List<Users> selectAll() {
@@ -36,7 +52,99 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
         return usersMapper.getUserInfo(userId);
     }
 
+    @Override
+    public UserMeVO getProfile(Long userId, String username) {
+        UserProfileRow row = findProfileRow(userId, username);
+        if (row == null) {
+            return null;
+        }
+        return toVo(row);
+    }
 
+    @Override
+    public UserMeVO updateProfile(Long userId, String username, UserProfileUpdateReq req) {
+        UserProfileRow current = findProfileRow(userId, username);
+        if (current == null) {
+            throw new IllegalArgumentException("用户身份不存在，请重新登录");
+        }
+        if (req == null) {
+            throw new IllegalArgumentException("请提供要修改的个人资料");
+        }
+        String nickname = normalizeText(req.getNickname(), 32, "昵称最多 32 个字符");
+        String bio = normalizeText(req.getBio(), 160, "个人简介最多 160 个字符");
+        String school = normalizeText(req.getSchool(), 64, "学校/组织名称最多 64 个字符");
+        String major = normalizeText(req.getMajor(), 64, "专业/方向名称最多 64 个字符");
+
+        String phone = req.getPhone() == null ? null : req.getPhone().trim();
+        if (StringUtils.hasText(phone)) {
+            if (!CN_MOBILE.matcher(phone).matches()) {
+                throw new IllegalArgumentException("手机号格式不正确，请输入 11 位中国大陆手机号");
+            }
+            if (usersMapper.countPhoneOwnedByOther(phone, current.getUserId()) > 0) {
+                throw new IllegalArgumentException("该手机号已被其他账号绑定");
+            }
+            usersMapper.updatePhone(current.getUserId(), phone);
+        }
+
+        userProfileExtMapper.upsertProfileExt(current.getUserId(), nickname, bio, school, major);
+        UserProfileRow refreshed = findProfileRow(current.getUserId(), current.getUsername());
+        return refreshed == null ? toVo(current) : toVo(refreshed);
+    }
+
+    @Override
+    public String updateAvatar(Long userId, String username, MultipartFile file) {
+        UserProfileRow current = findProfileRow(userId, username);
+        if (current == null) {
+            throw new IllegalArgumentException("用户身份不存在，请重新登录");
+        }
+        String filename = userAvatarStorage.save(current.getUserId(), file);
+        String avatarUrl = "/user/avatar/" + filename;
+        userProfileExtMapper.upsertAvatarUrl(current.getUserId(), avatarUrl);
+        return avatarUrl;
+    }
+
+    private UserProfileRow findProfileRow(Long userId, String username) {
+        UserProfileRow row = null;
+        if (userId != null) {
+            row = usersMapper.selectProfileById(userId);
+        }
+        if (row == null && StringUtils.hasText(username)) {
+            row = usersMapper.selectProfileByUsername(username.trim());
+        }
+        return row;
+    }
+
+    private static String normalizeText(String raw, int maxLen, String errMsg) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > maxLen) {
+            throw new IllegalArgumentException(errMsg);
+        }
+        return trimmed;
+    }
+
+    private static UserMeVO toVo(UserProfileRow row) {
+        return new UserMeVO(
+                row.getUserId(),
+                row.getUsername(),
+                row.getRoleId(),
+                row.getStatus(),
+                row.getPhone(),
+                row.getCreatedAt() == null ? null : row.getCreatedAt().getTime(),
+                row.getLastLoginAt() == null ? null : row.getLastLoginAt().getTime(),
+                row.getLastLoginIp(),
+                row.getNickname(),
+                row.getBio(),
+                row.getSchool(),
+                row.getMajor(),
+                row.getAvatarUrl()
+        );
+    }
 }
 
 

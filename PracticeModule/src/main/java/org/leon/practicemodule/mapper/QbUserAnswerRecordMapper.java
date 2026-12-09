@@ -68,4 +68,18 @@ public interface QbUserAnswerRecordMapper extends BaseMapper<QbUserAnswerRecord>
             + " ORDER BY r.id")
     List<AttemptRecordRow> selectByAttempt(@Param("userId") Long userId,
                                            @Param("attemptId") Long attemptId);
+
+    /**
+     * 按日汇总当前用户的全部答题记录与用时（单题用时封顶 10 分钟防止挂机脏数据拉爆时长）。
+     */
+    @Select("SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day,"
+            + " COUNT(*) AS totalCount,"
+            + " COALESCE(SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END), 0) AS correctCount,"
+            + " COALESCE(SUM(CASE WHEN duration_ms > 0 THEN LEAST(duration_ms, 600000) ELSE 0 END), 0) AS recordedDurationMs,"
+            + " COALESCE(SUM(CASE WHEN duration_ms IS NULL OR duration_ms <= 0 THEN 1 ELSE 0 END), 0) AS untimedCount"
+            + " FROM qb_user_answer_record"
+            + " WHERE user_id = #{userId}"
+            + " GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')"
+            + " ORDER BY day ASC")
+    List<DailyRecordAggRow> selectDailyAggByUser(@Param("userId") Long userId);
 }

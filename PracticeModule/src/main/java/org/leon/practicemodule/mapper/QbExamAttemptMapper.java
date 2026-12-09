@@ -88,4 +88,8 @@ public interface QbExamAttemptMapper extends BaseMapper<QbExamAttempt> {
             + " ORDER BY a.id DESC LIMIT #{offset}, #{pageSize}")
     List<AttemptPageRow> selectAttemptPage(@Param("userId") Long userId, @Param("paperId") Long paperId,
                                            @Param("offset") long offset, @Param("pageSize") long pageSize);
+
+    /** 跨试卷累计已交卷次数（终态 2/3） */
+    @Select("SELECT COUNT(*) FROM qb_exam_attempt WHERE user_id = #{userId} AND status IN (2,3)")
+    long countSubmittedAll(@Param("userId") Long userId);
 }

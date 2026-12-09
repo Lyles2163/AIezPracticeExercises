@@ -11,6 +11,10 @@ leon:
 spring:
   application:
     name: UserModuleServer
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   cloud:
     sentinel:
       transport:
@@ -75,4 +79,7 @@ auth:
   internal:
     # 与 AuthModule 的 auth.internal.token 必须一致
     token: "dev-internal-token"
+
+user:
+  avatar-dir: ${user.home}/.ez-up/avatars
 

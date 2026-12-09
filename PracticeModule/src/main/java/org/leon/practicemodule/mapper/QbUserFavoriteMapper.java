@@ -48,4 +48,9 @@ public interface QbUserFavoriteMapper extends BaseMapper<QbUserFavorite> {
     /** toggle 之后回读真实状态：并发的另一手可能刚删掉，硬编 true 就是在说谎 */
     @Select("SELECT COUNT(*) FROM qb_user_favorite WHERE user_id = #{userId} AND question_id = #{questionId}")
     long countByUserAndQuestion(@Param("userId") Long userId, @Param("questionId") Long questionId);
+
+    /** 跨科目收藏总数（过滤已下架题，与 countFavorites 同口径） */
+    @Select("SELECT COUNT(*) FROM qb_user_favorite f JOIN qb_question q ON q.id = f.question_id "
+            + "WHERE f.user_id = #{userId} AND q.status = 1")
+    long countAllFavorites(@Param("userId") Long userId);
 }

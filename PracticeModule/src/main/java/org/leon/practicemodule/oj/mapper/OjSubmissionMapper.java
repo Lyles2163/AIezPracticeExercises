@@ -7,6 +7,8 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import org.leon.practicemodule.oj.pojo.OjSubmission;
 
+import java.util.List;
+
 @Mapper
 public interface OjSubmissionMapper extends BaseMapper<OjSubmission> {
 
@@ -35,4 +37,18 @@ public interface OjSubmissionMapper extends BaseMapper<OjSubmission> {
                      @Param("total") int total,
                      @Param("timeUsedMs") long timeUsedMs,
                      @Param("errorMsg") String errorMsg);
+
+    /** 按自然日汇总当前用户的 OJ 提交数与 AC 数 */
+    @Select("SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS day,"
+            + " COUNT(*) AS submitCount,"
+            + " COALESCE(SUM(CASE WHEN status = 'AC' THEN 1 ELSE 0 END), 0) AS acceptedCount"
+            + " FROM oj_submission"
+            + " WHERE user_id = #{userId}"
+            + " GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d')"
+            + " ORDER BY day ASC")
+    List<DailyOjAggRow> selectDailyAggByUser(@Param("userId") Long userId);
+
+    /** 当前用户累计通过（AC）的不同 OJ 题目数 */
+    @Select("SELECT COUNT(DISTINCT problem_id) FROM oj_submission WHERE user_id = #{userId} AND status = 'AC'")
+    long countSolvedProblemsByUser(@Param("userId") Long userId);
 }
