@@ -29,6 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -184,6 +185,32 @@ class OpenAiCompatControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.message").value("上一条回答仍在生成"))
                 .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /ai/v1/models 返回服务端当前有效模型目录（供桌宠拉取模型）")
+    void listsCatalogModels() throws Exception {
+        mvc.perform(get("/ai/v1/models").header("Authorization", "Bearer " + KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.object").value("list"))
+                .andExpect(jsonPath("$.data[0].id").value("deepseek-chat"))
+                .andExpect(jsonPath("$.data[0].object").value("model"))
+                .andExpect(jsonPath("$.data[0].owned_by").value("ez-up"));
+    }
+
+    @Test
+    @DisplayName("GET /ai/v1/models 鉴权失败返回 401，未配置服务键返回 503")
+    void modelsRespectsAuthAndDisabled() throws Exception {
+        mvc.perform(get("/ai/v1/models"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("invalid_api_key"));
+        mvc.perform(get("/ai/v1/models").header("Authorization", "Bearer wrong"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("invalid_api_key"));
+        props.getOpenaiCompat().setApiKey("");
+        mvc.perform(get("/ai/v1/models").header("Authorization", "Bearer " + KEY))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("route_disabled"));
     }
 
     @Test

@@ -60,6 +60,7 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
             // 写完整路径而不是 /ai/v1：白名单是 startsWith 匹配，写前缀等于把整段 /ai/v1/** 都放开。
             // 放行后不再注入 X-User-Name、也不剥 Authorization，凭据由 AIModule 那侧自己校验。
             "/ai/v1/chat/completions",
+            "/ai/v1/models",
             "/actuator"
     );
 

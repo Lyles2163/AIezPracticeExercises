@@ -19,6 +19,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -28,7 +29,9 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -67,6 +70,35 @@ public class OpenAiCompatController {
         this.props = props;
         this.mapper = mapper;
         this.heartbeat = heartbeat;
+    }
+
+    /**
+     * OpenAI 兼容模型清单：{@code GET /ai/v1/models}。
+     * 供桌宠（dsh-pet）设置页「拉取模型」与健康检查直接拉取服务端当前有效模型目录，
+     * 避免本地残留过期模型名（如旧版 deepseek-chat）。
+     */
+    @GetMapping(value = "/models", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Map<String, Object> models(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        OpenAiCompatAuthenticator.Decision decision = auth.authorize(authorization);
+        if (decision == OpenAiCompatAuthenticator.Decision.DISABLED) {
+            throw new OpenAiRejectException(503, "route_disabled", "桌宠对话链未配置服务键或归属账号，路由已关闭");
+        }
+        if (decision == OpenAiCompatAuthenticator.Decision.REJECTED) {
+            throw new OpenAiRejectException(401, "invalid_api_key", "服务键缺失或不正确");
+        }
+        List<Map<String, Object>> data = props.getModels().stream().map(m -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", m.getKey());
+            item.put("object", "model");
+            item.put("owned_by", "ez-up");
+            item.put("name", m.getName() != null && !m.getName().isBlank() ? m.getName() : m.getKey());
+            return item;
+        }).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("object", "list");
+        out.put("data", data);
+        return out;
     }
 
     @PostMapping(value = "/chat/completions",
