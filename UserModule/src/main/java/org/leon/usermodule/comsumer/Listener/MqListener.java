@@ -6,9 +6,12 @@ import org.springframework.amqp.rabbit.annotation.Exchange;
 import org.springframework.amqp.rabbit.annotation.Queue;
 import org.springframework.amqp.rabbit.annotation.QueueBinding;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+/** 开发阶段学习用 MQ 演示监听器；生产环境（prod profile）自动禁用，避免声明无用队列占用通道。 */
 @Slf4j
+@Profile("!prod")
 @Component
 public class MqListener {
     @RabbitListener(queues = "hello.queue2")

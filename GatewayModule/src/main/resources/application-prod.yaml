@@ -1,0 +1,7 @@
+# 生产 / 毕业设计上线轻量配置（通过 -Dspring.profiles.active=prod 启用）
+logging:
+  level:
+    root: INFO
+    # JwtAuthGlobalFilter 每请求都会打 INFO，生产降为 WARN 减少同步日志开销
+    org.leon.gatewaymodule.filter: WARN
+    com.alibaba.nacos.client.naming: WARN

@@ -5,6 +5,8 @@ import co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.message.BasicHeader;
 
@@ -20,16 +22,37 @@ import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.util.Base64;
 
+@Slf4j
 public final class EsClientFactory {
 
     private EsClientFactory() {
     }
 
     public static ElasticsearchClient create(RagProperties.Elasticsearch props) throws Exception {
-        Rest5Client rest5 = Rest5Client.builder(URI.create(props.getUris()))
-                .setSSLContext(sslContext(props.getCaCertPath()))
-                .setDefaultHeaders(new Header[]{basicAuth(props.getUsername(), props.getPassword())})
-                .build();
+        URI uri = URI.create(props.getUris());
+        Rest5ClientBuilder builder = Rest5Client.builder(uri);
+
+        // 仅在 HTTPS 且本地存在 CA 证书文件时加载自定义信任库：
+        // - 内网 HTTP（http://127.0.0.1:9200）免证书直连；
+        // - ES 未部署 / 证书路径不存在时仅打 WARN 跳过，避免启动期 NoSuchFileException 把整个 AIModule 拖死
+        //   （检索本身已由 IndexBootstrap & ChatStreamService 做容错降级，支持 ES 按需启停）。
+        String caCertPath = props.getCaCertPath();
+        if ("https".equalsIgnoreCase(uri.getScheme()) && caCertPath != null && !caCertPath.isBlank()) {
+            Path certFile = Path.of(caCertPath);
+            if (Files.isRegularFile(certFile)) {
+                builder.setSSLContext(sslContext(caCertPath));
+            } else {
+                log.warn("[RAG] ES CA 证书文件不存在（{}），已跳过自定义 TLS 信任库；"
+                        + "如需启用 HTTPS ES 请通过 ES_CA_CERT 指定证书路径，或改用内网 HTTP", caCertPath);
+            }
+        }
+
+        if (props.getUsername() != null && !props.getUsername().isBlank()) {
+            String password = props.getPassword() == null ? "" : props.getPassword();
+            builder.setDefaultHeaders(new Header[]{basicAuth(props.getUsername(), password)});
+        }
+
+        Rest5Client rest5 = builder.build();
         ElasticsearchTransport transport = new Rest5ClientTransport(rest5, new JacksonJsonpMapper());
         return new ElasticsearchClient(transport);
     }

@@ -1,0 +1,51 @@
+# 生产 / 毕业设计上线轻量配置（通过 -Dspring.profiles.active=prod 启用）
+server:
+  tomcat:
+    threads:
+      min-spare: 4
+      max: 40
+    max-connections: 1000
+
+spring:
+  threads:
+    virtual:
+      enabled: ${VIRTUAL_THREADS_ENABLED:true}
+  datasource:
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 8
+      idle-timeout: 180000
+      max-lifetime: 600000
+      connection-timeout: 15000
+  ai:
+    mcp:
+      client:
+        # 生产默认关闭 MCP Client（AI 主对话查错题走 OpenFeign，不依赖 MCP），
+        # 彻底解除 AIModule 启动时强依赖 UserModule 先启动的限制；需演示 MCP 时传 MCP_CLIENT_ENABLED=true
+        enabled: ${MCP_CLIENT_ENABLED:false}
+
+chat:
+  stream-core-threads: 2
+  stream-max-threads: 8
+
+mybatis:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+logging:
+  level:
+    root: INFO
+    com.alibaba.nacos.client.naming: WARN
+  audit:
+    queue-capacity: 2000
+    batch-size: 50
+    flush-interval-seconds: 10
+    disk:
+      max-file-size-mb: 20
+      max-total-size-mb: 100
+      max-retention-days: 3
+      delete-after-replay: true

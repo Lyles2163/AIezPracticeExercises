@@ -60,16 +60,7 @@
 
 
 
-        <!--        // Seata-->
-        <dependency>
-            <groupId>com.alibaba.cloud</groupId>
-            <artifactId>spring-cloud-starter-alibaba-seata</artifactId>
-        </dependency>
-        <!--       sentinal-->
-        <dependency>
-            <groupId>com.alibaba.cloud</groupId>
-            <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
-        </dependency>
+        <!-- 单库模式未使用分布式事务 Seata 与 Sentinel 规则，已移除以降低内存与代理开销 -->
         <!-- Hutool 工具库 -->
         <dependency>
             <groupId>cn.hutool</groupId>

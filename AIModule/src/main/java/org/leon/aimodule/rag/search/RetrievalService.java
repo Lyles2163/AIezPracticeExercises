@@ -13,18 +13,28 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * 唯一的检索读入口。权限 filter 只在这里拼装；controller 不得自己构造 ES query。
- * BM25 与 kNN 各查一次，再在 Java 侧做 RRF 融合（ES 原生 rrf retriever 需 Platinum+ 许可）。
+ * BM25 与 kNN 并行各查一次，再在 Java 侧做 RRF 融合（ES 原生 rrf retriever 需 Platinum+ 许可）。
  */
 @Service
 public class RetrievalService {
+
+    /**
+     * Java 21 虚拟线程执行器：零常驻平台线程开销，专用于让 BM25 与 kNN 两条网络 I/O 并行发起。
+     */
+    private static final Executor PARALLEL_SEARCH_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final ElasticsearchClient client;
     private final EmbeddingGateway embeddingGateway;
@@ -57,11 +67,13 @@ public class RetrievalService {
             String alias = props.getIndex().getKbAlias();
             int window = props.getSearch().getRankWindowSize();
 
-            SearchResponse<KbChunkDoc> bm25Response = client.search(
-                    queryBuilder.bm25Request(alias, query, filters, window), KbChunkDoc.class);
-            SearchResponse<KbChunkDoc> knnResponse = client.search(
-                    queryBuilder.knnRequest(alias, queryVector, filters, props.getSearch(), window),
-                    KbChunkDoc.class);
+            SearchRequest bm25Request = queryBuilder.bm25Request(alias, query, filters, window);
+            SearchRequest knnRequest = queryBuilder.knnRequest(alias, queryVector, filters,
+                    props.getSearch(), window);
+
+            DualSearchResult dual = executeParallel(bm25Request, knnRequest);
+            SearchResponse<KbChunkDoc> bm25Response = dual.bm25();
+            SearchResponse<KbChunkDoc> knnResponse = dual.knn();
 
             Map<String, KbChunkDoc> docsById = new LinkedHashMap<>();
             List<String> bm25Order = collectOrder(bm25Response, docsById);
@@ -81,9 +93,9 @@ public class RetrievalService {
                         doc.getTitle(), doc.getBook(), doc.getChapterPath(),
                         doc.getPageNo(), doc.getContent()));
             }
-            // 两条腿串行执行，took 取两次 ES 耗时之和
+            // 两条腿并行执行，took 取两次 ES 耗时最大值
             KnowledgeSearchResponse response = new KnowledgeSearchResponse(
-                    (int) (bm25Response.took() + knnResponse.took()),
+                    (int) Math.max(bm25Response.took(), knnResponse.took()),
                     items.isEmpty(), items);
             long costMs = (System.nanoTime() - startNanos) / 1_000_000L;
             auditRecorder.recordAiCall(AiCallEvent.builder()
@@ -120,13 +132,55 @@ public class RetrievalService {
         SearchRequest knnRequest = queryBuilder.knnRequest(alias, queryVector, filters,
                 props.getSearch(), window);
 
-        SearchResponse<KbChunkDoc> bm25Response = client.search(bm25Request, KbChunkDoc.class);
-        SearchResponse<KbChunkDoc> knnResponse = client.search(knnRequest, KbChunkDoc.class);
+        DualSearchResult dual = executeParallel(bm25Request, knnRequest);
+        SearchResponse<KbChunkDoc> bm25Response = dual.bm25();
+        SearchResponse<KbChunkDoc> knnResponse = dual.knn();
 
         return new DebugSearchResponse(
                 (int) Math.max(bm25Response.took(), knnResponse.took()),
                 toLegItems(bm25Response, false),
                 toLegItems(knnResponse, true));
+    }
+
+    private DualSearchResult executeParallel(SearchRequest bm25Request, SearchRequest knnRequest) throws IOException {
+        CompletableFuture<SearchResponse<KbChunkDoc>> knnFuture = CompletableFuture.supplyAsync(() -> {
+            try {
+                return client.search(knnRequest, KbChunkDoc.class);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, PARALLEL_SEARCH_EXECUTOR);
+
+        try {
+            SearchResponse<KbChunkDoc> bm25Response = client.search(bm25Request, KbChunkDoc.class);
+            SearchResponse<KbChunkDoc> knnResponse = awaitFuture(knnFuture);
+            return new DualSearchResult(bm25Response, knnResponse);
+        } catch (IOException | RuntimeException e) {
+            knnFuture.cancel(true);
+            throw e;
+        }
+    }
+
+    private static SearchResponse<KbChunkDoc> awaitFuture(
+            CompletableFuture<SearchResponse<KbChunkDoc>> future) throws IOException {
+        try {
+            return future.join();
+        } catch (CompletionException ce) {
+            Throwable cause = ce.getCause();
+            if (cause instanceof UncheckedIOException uio) {
+                throw uio.getCause();
+            }
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new IOException("ES 并行检索失败", cause);
+        }
+    }
+
+    private record DualSearchResult(SearchResponse<KbChunkDoc> bm25, SearchResponse<KbChunkDoc> knn) {
     }
 
     private List<String> collectOrder(SearchResponse<KbChunkDoc> response, Map<String, KbChunkDoc> docsById) {

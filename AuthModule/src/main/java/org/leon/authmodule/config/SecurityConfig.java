@@ -3,6 +3,8 @@ package org.leon.authmodule.config;
 import jakarta.servlet.http.HttpServletResponse; // 注意：Spring Boot 3 使用 jakarta，Boot 2 使用 javax
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -20,7 +22,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment) throws Exception {
+        boolean isProd = environment.acceptsProfiles(Profiles.of("prod"));
         http
 // 1. 关闭 CSRF（JWT 无状态项目必须关闭，否则 POST 请求会被拦截）
                 .csrf(csrf -> csrf.disable())
@@ -29,15 +32,17 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
 // 3. 配置路由权限（⚠️ 确保这里的大小写与 Controller 中的 @RequestMapping 完全一致！）
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/auth/login", "/auth/register", "/auth/logout",
-                                "/auth/captcha", "/auth/sms/send").permitAll() // 统一用小写
-                        // 仅教学演示：生产环境必须删除 AuthDemoController 并移除本行
-                        .requestMatchers("/auth/demo/**").permitAll()
-                        // 内部接口由 InternalApiAuthFilter 校验 X-Internal-Token
-                        .requestMatchers("/auth/internal/**").permitAll()
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers("/auth/login", "/auth/register", "/auth/logout",
+                            "/auth/captcha", "/auth/sms/send").permitAll(); // 统一用小写
+                    // 仅非生产环境放行教学演示接口，prod 下彻底封禁
+                    if (!isProd) {
+                        auth.requestMatchers("/auth/demo/**").permitAll();
+                    }
+                    // 内部接口由 InternalApiAuthFilter 校验 X-Internal-Token
+                    auth.requestMatchers("/auth/internal/**").permitAll();
+                    auth.anyRequest().authenticated();
+                })
 
 // 4.  自定义异常处理（前后端分离必加，否则 401/403 返回空页面或空 Body）
                 .exceptionHandling(ex -> ex

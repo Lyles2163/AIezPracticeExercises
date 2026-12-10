@@ -14,7 +14,11 @@ import org.leon.commonjwt.config.JwtConfig;
 import org.leon.commonjwt.utils.JwtUtil;
 import org.leon.loggingmodule.annotation.LogBiz;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -44,8 +48,18 @@ public class AuthController {
     @Resource
     private JwtConfig jwtConfig;
 
+    @Autowired(required = false)
+    private Environment environment;
+
+    private void rejectInProd() {
+        if (environment != null && environment.acceptsProfiles(Profiles.of("prod"))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not Found");
+        }
+    }
+
     @GetMapping("/testLogin")
     public String testLogin() {
+        rejectInProd();
         // 1. 模拟一个用户登录成功，拿到用户ID和用户名
         Long userId = 1001L;
         String username = "testUser";
@@ -62,6 +76,7 @@ public class AuthController {
     }
     @GetMapping("/testLogin2")
     public String testLogin2() {
+        rejectInProd();
         // 1. 模拟一个用户登录成功，拿到用户ID和用户名
         Long userId = 1001L;
         String username = "testUser";
@@ -81,6 +96,7 @@ public class AuthController {
     }
     @GetMapping("testGetClaimsFromToke")
     public Claims testGetClaimsFromToke(){
+        rejectInProd();
         // 1. 模拟一个用户登录成功，拿到用户ID和用户名
         Long userId = 1001L;
         String username = "testUser";

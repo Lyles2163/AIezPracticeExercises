@@ -1,0 +1,38 @@
+# 生产 / 毕业设计上线轻量配置（通过 -Dspring.profiles.active=prod 启用）
+server:
+  tomcat:
+    threads:
+      min-spare: 4
+      max: 30
+    max-connections: 1000
+
+spring:
+  threads:
+    virtual:
+      enabled: ${VIRTUAL_THREADS_ENABLED:true}
+  datasource:
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 5
+      idle-timeout: 180000
+      max-lifetime: 600000
+      connection-timeout: 15000
+
+mybatis-plus:
+  configuration:
+    # 生产严禁使用 StdOutImpl 同步打印 SQL，避免阻塞线程与刷爆磁盘
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+logging:
+  level:
+    root: INFO
+    com.alibaba.nacos.client.naming: WARN
+  audit:
+    queue-capacity: 2000
+    batch-size: 50
+    flush-interval-seconds: 10
+    disk:
+      max-file-size-mb: 20
+      max-total-size-mb: 100
+      max-retention-days: 3
+      delete-after-replay: true

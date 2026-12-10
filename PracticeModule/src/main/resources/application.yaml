@@ -10,32 +10,29 @@ spring:
       max-file-size: 10MB
       max-request-size: 12MB
   cloud:
-    sentinel:
-      transport:
-        # ??sentinel??????
-        dashboard: 127.0.0.1:8077
     nacos:
       discovery:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         file-extension: yaml
   config:
     import:
       - optional:nacos:PracticeModuleServer.yaml
       - nacos:common-jwt.yaml?group=DEFAULT_GROUP&refreshEnabled=true
   rabbitmq:
-    host: 127.0.0.1
-    port: 5672
-    username: guest
-    password: guest
-    virtual-host: /
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASS:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
     listener:
       simple:
+        auto-startup: ${RABBITMQ_AUTO_STARTUP:true}
         # 判题是重活：一次只取一条，别囤积压垮 Docker
         prefetch: 1
-        # 两个消费者并行判，太多会把本机 Docker 打满
-        concurrency: 2
+        # 两个消费者并行判，太多会把本机 Docker 打满；生产可通过 OJ_CONCURRENCY=1 收敛防 OOM
+        concurrency: ${OJ_CONCURRENCY:2}
         retry:
           enabled: true
           max-attempts: 3
@@ -46,14 +43,14 @@ spring:
         default-requeue-rejected: false
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/ezpracticeexercises
-    username: root
-    password:
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
   data:
     redis:
-      host: 127.0.0.1
-      port: 6379
-      password: # 如果有密码填这里，没有就留空或删掉
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
       database: 1
       timeout: 5000ms
       lettuce:
@@ -77,7 +74,7 @@ oj:
     max-source-bytes: 65536
     # 编译阶段的容器内存与超时，与题目自身的运行限制分开。
     # 30s 是给"镜像首次冷启动"留的余量：实测首题编译曾超过 15s 被误判成 CE。
-    compile-memory-mb: 512
+    compile-memory-mb: ${OJ_COMPILE_MEM_MB:512}
     compile-timeout-ms: 30000
     # 单个用例输出最多读回多少字节，防止用户程序无限打印把服务端内存打爆
     max-output-bytes: 1048576
@@ -88,17 +85,4 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-
-seata:
-  enabled: true
-  tx-service-group: a_group
-  service:
-    vgroup-mapping:
-      a_group: default
-    grouplist:
-      default: 127.0.0.1:8091
-  registry:
-    type: file
-  config:
-    type: file
 

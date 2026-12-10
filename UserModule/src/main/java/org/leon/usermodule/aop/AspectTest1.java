@@ -5,9 +5,12 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+/** 开发调试用 Service 耗时切面；生产环境已由 LoggingModule 异步审计接管，prod 下禁用以减少日志开销。 */
 @Slf4j
+@Profile("!prod")
 @Aspect//表示当前是AOP类
 @Component
 public class AspectTest1 {

@@ -3,7 +3,7 @@
 spring:
   ai:
     openai:
-      api-key: ${EZ_NVIDIA_API_KEY:}  # 通过nacos变量注入（变量名沿用旧的，值已换成 NVIDIA key）
+      api-key: ${EZ_NVIDIA_API_KEY:${EZ_DEEPSEEK_API_KEY:}}  # 兼容新旧两个环境变量名（优先 EZ_NVIDIA_API_KEY，回退 EZ_DEEPSEEK_API_KEY）
       base-url: https://integrate.api.nvidia.com  # NVIDIA NIM 的 OpenAI 兼容地址
       chat:
         options:

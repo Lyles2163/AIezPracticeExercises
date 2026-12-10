@@ -34,3 +34,7 @@ build/
 
 ### 本地密钥：API Key / 密码只放这里，绝不进仓库 ###
 config/local.properties
+deploy/.env
+deploy/data/
+deploy/logs/
+deploy/pids/

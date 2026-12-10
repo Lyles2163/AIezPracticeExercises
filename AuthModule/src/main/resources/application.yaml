@@ -9,9 +9,9 @@ server:
 spring:
   data:
     redis:
-      host: 127.0.0.1
-      port: 6379
-      password:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
       database: 0
       timeout: 5000ms
       lettuce:
@@ -23,15 +23,11 @@ spring:
   application:
     name: AuthModuleServer
   cloud:
-    sentinel:
-      transport:
-        # ??sentinel??????
-        dashboard: 127.0.0.1:8077
     nacos:
       discovery:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         file-extension: yaml
   config:
     import:
@@ -39,17 +35,18 @@ spring:
       - nacos:common-jwt.yaml?group=DEFAULT_GROUP&refreshEnabled=true
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/ezpracticeexercises
-    username: root
-    password:
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
   rabbitmq:
-    host: 127.0.0.1
-    port: 5672
-    username: guest
-    password: guest
-    virtual-host: /
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASS:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
     listener:
       simple:
+        auto-startup: ${RABBITMQ_AUTO_STARTUP:true}
         prefetch: 1 # 预取值，即一次只处理一个消息
 
 mybatis-plus:
@@ -67,4 +64,4 @@ auth:
     queue-suffix: ""
   internal:
     # UserModule 调 /auth/internal/** 时携带的共享令牌，两端必须一致
-    token: "dev-internal-token"
+    token: ${AUTH_INTERNAL_TOKEN:dev-internal-token}

@@ -10,7 +10,7 @@ spring:
   ai:
     mcp:
       client:
-        enabled: true
+        enabled: ${MCP_CLIENT_ENABLED:true}
         name: aimodule-mcp-client
         toolcallback:
           enabled: true
@@ -18,5 +18,5 @@ spring:
           connections:
             order-server:
               # 只填 base url，SDK 自己会拼上服务端的 sse-endpoint（默认 /sse）
-              # 启动 AIModule 前必须先把 UserModule 拉起来，否则客户端 initialize() 连不上会直接启动失败
-              url: http://localhost:8101
+              # 启动 AIModule 前若开启 MCP 必须先起 UserModule；生产环境默认关闭以解除强顺序依赖
+              url: ${USER_MCP_URL:http://localhost:8101}

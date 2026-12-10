@@ -1,0 +1,149 @@
+# ezPracticeExercises 毕业设计上线中间件编排（支持按需启停 Profiles）
+#
+# 常用命令（在 deploy/ 目录下执行，先 cp .env.example .env 并填写强密码）：
+#   1. 平时常驻模式（仅 MySQL + Redis + Nacos，约 ~0.8GB）：
+#      docker compose --profile core up -d
+#   2. 答辩全功能演示模式（含 RabbitMQ + ES + MinIO）：
+#      docker compose --profile core --profile demo up -d
+#   3. 单独临时开启 / 关闭某个重型组件：
+#      docker compose --profile rag up -d      && docker compose stop elasticsearch
+#      docker compose --profile imagegen up -d && docker compose stop minio
+#      docker compose --profile mq up -d       && docker compose stop rabbitmq
+
+services:
+  # ==================== P0 常驻核心组 (core) ====================
+  mysql:
+    image: mysql:8.0
+    container_name: ez-mysql
+    profiles: ["core"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: ezpracticeexercises
+      TZ: Asia/Shanghai
+    command:
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=80
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  redis:
+    image: redis:7-alpine
+    container_name: ez-redis
+    profiles: ["core"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD} ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 192m
+
+  nacos:
+    image: nacos/nacos-server:v2.3.2
+    container_name: ez-nacos
+    profiles: ["core"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
+    environment:
+      MODE: standalone
+      JVM_XMS: 192m
+      JVM_XMX: 256m
+      JVM_XMN: 96m
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE}
+    volumes:
+      - ./data/nacos:/home/nacos/data
+    deploy:
+      resources:
+        limits:
+          memory: 450m
+
+  # ==================== P1 按需启动组 (mq / rag / imagegen / demo) ====================
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ez-rabbitmq
+    profiles: ["mq", "demo"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit vm_memory_high_watermark 268435456"
+    volumes:
+      - ./data/rabbitmq:/var/lib/rabbitmq
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.4
+    container_name: ez-es
+    profiles: ["rag", "demo"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9200:9200"
+    environment:
+      - discovery.type=single-node
+      # 内网仅监听 127.0.0.1：可关闭 HTTP TLS 简化按需启停（若保留 HTTPS 请同时挂载 certs 并设 ES_CA_CERT）
+      - xpack.security.http.ssl.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+    volumes:
+      - ./data/es:/usr/share/elasticsearch/data
+    deploy:
+      resources:
+        limits:
+          memory: 1200m
+
+  minio:
+    image: minio/minio:latest
+    container_name: ez-minio
+    profiles: ["imagegen", "demo"]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+    volumes:
+      - ./data/minio:/data
+    deploy:
+      resources:
+        limits:
+          memory: 256m

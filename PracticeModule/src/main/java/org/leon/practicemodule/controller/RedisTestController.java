@@ -1,6 +1,7 @@
 package org.leon.practicemodule.controller;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -8,6 +9,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.concurrent.TimeUnit;
 
+/** 开发调试用 Redis 测试接口；生产环境（prod profile）自动禁用。 */
+@Profile("!prod")
 @RestController
 @RequestMapping("/test/redis")
 public class RedisTestController {

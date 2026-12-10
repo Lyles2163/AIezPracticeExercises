@@ -13,15 +13,11 @@ spring:
     name: AIModuleServer
 
   cloud:
-    sentinel:
-      transport:
-        # sentinel 控制台地址
-        dashboard: 127.0.0.1:8077
     nacos:
       discovery:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
       config:
-        server-addr: 127.0.0.1:8848
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
         file-extension: yaml
 
   config:
@@ -36,13 +32,12 @@ spring:
       - classpath:config/chat.yaml          # 对话：模型档位、SSE、供应商、桌宠
       - classpath:config/imagegen.yaml      # AI 生图：MinIO 与限额
       - classpath:config/ai_mcp_server.yaml           # 语言模型：MCP
-      - classpath:config/persistence.yaml   # MySQL / MyBatis / Seata
+      - classpath:config/persistence.yaml   # MySQL / MyBatis
       # ---- 远程与本地密钥 ----
       - optional:nacos:AIServer.yaml
       - nacos:common-jwt.yaml?group=DEFAULT_GROUP&refreshEnabled=true
       - nacos:AiLocal.properties?group=DEFAULT_GROUP&refreshEnabled=true
-      # 本地密钥文件（已 gitignore，不进 jar），文件里给 EZ_DEEPSEEK_API_KEY 赋值。
-      # 文件不存在时 optional: 静默跳过，此时需靠同名环境变量提供 key，两处只用一个。
-      # EZ_PET_API_KEY 只在本文件里，Nacos 没有：缺它则 chat.openai-compat.api-key 解析成空，
-      # /ai/v1 会按设计自我关闭成 503，桌宠对话直接不可用。
+      # 本地密钥文件（已 gitignore，不进 jar）：优先兼容 Linux 相对运行目录，再兼容原 Windows 开发路径；
+      # 文件不存在时 optional: 静默跳过，由同名环境变量或 Nacos 提供 key。
+      - optional:file:./config/local.properties
       - optional:file:F:/AAAJAVA/code/ezPracticeExercises/config/local.properties

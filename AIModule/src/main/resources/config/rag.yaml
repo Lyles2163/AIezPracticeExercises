@@ -18,7 +18,7 @@ rag:
     password: ${ELASTIC_PASSWORD:EZ_elastic_2026}
     ca-cert-path: ${ES_CA_CERT:F:/ES/elasticsearch-9.5.4/config/certs/http_ca.crt}
   index:
-    auto-create: true
+    auto-create: ${RAG_AUTO_CREATE:true}
     kb-alias: ai_kb_chunk
     kb-physical: ai_kb_chunk_v1
     question-alias: ai_question

@@ -42,7 +42,7 @@ public class CaptchaServiceImpl implements CaptchaService {
         String captchaKey = UUID.randomUUID().toString().replace("-", "");
         redisTemplate.opsForValue().set(AuthCacheKeys.captchaKey(captchaKey), code, CAPTCHA_TTL);
 
-        log.info("[图形码] 生成 captchaKey={} 答案={}（开发日志，上生产必须去掉明文输出）", captchaKey, code);
+        log.debug("[图形码] 生成 captchaKey={} 答案={}", captchaKey, code);
         return new CaptchaImage(captchaKey, captcha.getImageBase64Data());
     }
 
