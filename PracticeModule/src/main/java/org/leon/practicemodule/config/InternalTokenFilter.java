@@ -45,6 +45,10 @@ public class InternalTokenFilter implements Filter {
         }
 
         HttpServletRequest req = (HttpServletRequest) request;
+        if (isLoopbackMcpEndpoint(req)) {
+            chain.doFilter(request, response);
+            return;
+        }
         String token = req.getHeader(HEADER_NAME);
         if (!internalToken.equals(token)) {
             log.warn("[internal-token] 拒绝无令牌请求: path={} remoteAddr={}",
@@ -56,5 +60,21 @@ public class InternalTokenFilter implements Filter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Spring AI 1.0.0-M7 WebMVC MCP 客户端经本机回环建立 SSE 通道（/sse、/mcp/message）时不附带自定义头，
+     * 仅对本机回环放行这两个 MCP 协议端点；其余所有业务路径仍严格校验 X-Internal-Token。
+     */
+    public static boolean isLoopbackMcpEndpoint(HttpServletRequest req) {
+        String uri = req.getRequestURI();
+        if (uri == null || (!"/sse".equals(uri) && !"/mcp/message".equals(uri))) {
+            return false;
+        }
+        String remote = req.getRemoteAddr();
+        return "127.0.0.1".equals(remote)
+                || "::1".equals(remote)
+                || "0:0:0:0:0:0:0:1".equals(remote)
+                || "localhost".equalsIgnoreCase(remote);
     }
 }

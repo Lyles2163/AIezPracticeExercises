@@ -16,6 +16,9 @@ public interface QbImportBatchItemMapper extends BaseMapper<QbImportBatchItem> {
     @Select("SELECT question_id FROM qb_import_batch_item WHERE batch_id = #{batchId} ORDER BY seq_no ASC, id ASC")
     List<Long> selectQuestionIdsByBatch(@Param("batchId") Long batchId);
 
+    @Select("SELECT COALESCE(MAX(seq_no), 0) FROM qb_import_batch_item WHERE batch_id = #{batchId}")
+    int selectMaxSeqNoByBatch(@Param("batchId") Long batchId);
+
     @Delete("DELETE FROM qb_import_batch_item WHERE batch_id = #{batchId}")
     int deleteByBatch(@Param("batchId") Long batchId);
 

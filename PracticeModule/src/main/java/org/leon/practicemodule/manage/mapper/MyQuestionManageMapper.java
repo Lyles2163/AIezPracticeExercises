@@ -22,7 +22,7 @@ public interface MyQuestionManageMapper {
     @Select("<script>SELECT COUNT(*) FROM qb_question q"
             + " JOIN qb_subject s ON s.id = q.subject_id"
             + "<if test='batchId != null'> JOIN qb_import_batch_item bi ON bi.question_id = q.id AND bi.batch_id = #{batchId}</if>"
-            + " WHERE s.owner_id = #{ownerId} AND s.owner_id &lt;&gt; 1"
+            + " WHERE s.owner_id = #{ownerId} AND NOT (s.owner_id = 1 AND (s.subject_key IS NULL OR s.subject_key NOT LIKE 'u1\\_%'))"
             + "<if test='subjectId != null'> AND q.subject_id = #{subjectId}</if>"
             + "<if test='type != null'> AND q.type = #{type}</if>"
             + "<if test='difficulty != null'> AND q.difficulty = #{difficulty}</if>"
@@ -42,7 +42,7 @@ public interface MyQuestionManageMapper {
             + " FROM qb_question q"
             + " JOIN qb_subject s ON s.id = q.subject_id"
             + "<if test='batchId != null'> JOIN qb_import_batch_item bi ON bi.question_id = q.id AND bi.batch_id = #{batchId}</if>"
-            + " WHERE s.owner_id = #{ownerId} AND s.owner_id &lt;&gt; 1"
+            + " WHERE s.owner_id = #{ownerId} AND NOT (s.owner_id = 1 AND (s.subject_key IS NULL OR s.subject_key NOT LIKE 'u1\\_%'))"
             + "<if test='subjectId != null'> AND q.subject_id = #{subjectId}</if>"
             + "<if test='type != null'> AND q.type = #{type}</if>"
             + "<if test='difficulty != null'> AND q.difficulty = #{difficulty}</if>"
@@ -79,17 +79,20 @@ public interface MyQuestionManageMapper {
     @Select("SELECT id FROM qb_question WHERE subject_id = #{subjectId}")
     List<Long> selectQuestionIdsBySubject(@Param("subjectId") Long subjectId);
 
-    @Select("<script>SELECT COUNT(*) FROM qb_paper WHERE owner_id = #{ownerId} AND owner_id &lt;&gt; 1"
-            + "<if test='subjectId != null'> AND subject_id = #{subjectId}</if>"
+    @Select("<script>SELECT COUNT(*) FROM qb_paper p"
+            + " JOIN qb_subject s ON s.id = p.subject_id"
+            + " WHERE p.owner_id = #{ownerId} AND NOT (s.owner_id = 1 AND (s.subject_key IS NULL OR s.subject_key NOT LIKE 'u1\\_%'))"
+            + "<if test='subjectId != null'> AND p.subject_id = #{subjectId}</if>"
             + "</script>")
     long countMyPapers(@Param("ownerId") Long ownerId, @Param("subjectId") Long subjectId);
 
-    @Select("<script>SELECT id, subject_id, owner_id, title, exam_year, exam_month, set_no,"
-            + " duration_minutes, total_score, question_count, structure_json, description,"
-            + " status, sort_order, created_at, updated_at"
-            + " FROM qb_paper WHERE owner_id = #{ownerId} AND owner_id &lt;&gt; 1"
-            + "<if test='subjectId != null'> AND subject_id = #{subjectId}</if>"
-            + " ORDER BY id DESC LIMIT #{offset}, #{pageSize}</script>")
+    @Select("<script>SELECT p.id, p.subject_id, p.owner_id, p.title, p.exam_year, p.exam_month, p.set_no,"
+            + " p.duration_minutes, p.total_score, p.question_count, p.structure_json, p.description,"
+            + " p.status, p.sort_order, p.created_at, p.updated_at"
+            + " FROM qb_paper p JOIN qb_subject s ON s.id = p.subject_id"
+            + " WHERE p.owner_id = #{ownerId} AND NOT (s.owner_id = 1 AND (s.subject_key IS NULL OR s.subject_key NOT LIKE 'u1\\_%'))"
+            + "<if test='subjectId != null'> AND p.subject_id = #{subjectId}</if>"
+            + " ORDER BY p.id DESC LIMIT #{offset}, #{pageSize}</script>")
     List<QbPaper> selectMyPapersPage(@Param("ownerId") Long ownerId,
                                      @Param("subjectId") Long subjectId,
                                      @Param("offset") long offset,

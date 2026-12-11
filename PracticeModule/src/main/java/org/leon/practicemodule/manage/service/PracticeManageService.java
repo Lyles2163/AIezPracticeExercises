@@ -521,6 +521,155 @@ public class PracticeManageService {
         return toQuestionVo(q, subject.getName(), savedOptions);
     }
 
+    /**
+     * AI 智能导题 / MCP 工具批量写入个人题库。
+     * 仅允许写入当前用户的个人科目（严禁触碰公共题库 owner_id = 1），
+     * 逐题走 {@link QuestionPayloadValidator} 严格校验规范化后落库，并记录导入批次。
+     */
+    @Transactional
+    public ManageVOs.BatchAiImportResultVO batchCreateQuestions(Long userId, ManageRequests.BatchAiImportReq req) {
+        ensurePersonalUser(userId);
+        if (req == null || req.getQuestions() == null || req.getQuestions().isEmpty()) {
+            throw badRequest("题目列表不能为空");
+        }
+        if (req.getQuestions().size() > 100) {
+            throw badRequest("单次批量导入最多支持 100 道题目");
+        }
+
+        String rawFileName = (req.getSourceFileName() != null && !req.getSourceFileName().isBlank())
+                ? req.getSourceFileName().trim()
+                : "AI智能识别导入.json";
+        String safeFileName = rawFileName.length() > 255 ? rawFileName.substring(0, 255) : rawFileName;
+
+        QbSubject subject;
+        if (req.getSubjectId() != null) {
+            subject = SubjectGuards.requireOwnedPersonal(subjectMapper, userId, req.getSubjectId());
+        } else {
+            String candidateName = (req.getNewSubjectName() != null && !req.getNewSubjectName().isBlank())
+                    ? req.getNewSubjectName().trim()
+                    : baseNameOf(safeFileName);
+            if (candidateName.isBlank()) {
+                candidateName = "AI 智能题库";
+            }
+            if (candidateName.length() > 64) {
+                candidateName = candidateName.substring(0, 64);
+            }
+            subject = buildNewPersonalSubject(userId, candidateName, "sparkles", "由 AI 文件识别自动创建");
+            subjectMapper.insert(subject);
+        }
+
+        QbImportBatch existingBatch = null;
+        if (req.getBatchId() != null) {
+            existingBatch = batchMapper.selectById(req.getBatchId());
+            if (existingBatch == null) {
+                throw notFound("导入批次不存在");
+            }
+            if (!userId.equals(existingBatch.getOwnerId())) {
+                throw forbidden("无权向该导入批次追加题目");
+            }
+            if (!subject.getId().equals(existingBatch.getSubjectId())) {
+                throw badRequest("目标导入批次与所选科目不一致");
+            }
+        }
+
+        int sortOrder = manageMapper.selectMaxSortOrder(subject.getId());
+        List<Long> insertedIds = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+
+        for (int i = 0; i < req.getQuestions().size(); i++) {
+            ManageRequests.QuestionSaveReq item = req.getQuestions().get(i);
+            if (item == null) {
+                errors.add("第 " + (i + 1) + " 题为空，已跳过");
+                continue;
+            }
+            try {
+                QuestionPayloadValidator.NormalizedQuestion norm = payloadValidator.validateAndNormalize(item);
+                sortOrder++;
+                QbQuestion q = new QbQuestion();
+                q.setSubjectId(subject.getId());
+                q.setType(norm.type());
+                q.setTitle(norm.title());
+                q.setAnswerJson(norm.answerJson());
+                q.setAnalysis(norm.analysis());
+                q.setDifficulty(norm.difficulty());
+                q.setTagsJson(norm.tagsJson());
+                q.setStatus(norm.status());
+                q.setSortOrder(sortOrder);
+                questionMapper.insert(q);
+                saveOptions(q.getId(), norm.options());
+                insertedIds.add(q.getId());
+            } catch (PracticeException e) {
+                errors.add("第 " + (i + 1) + " 题：" + e.getMessage());
+            }
+        }
+
+        if (insertedIds.isEmpty()) {
+            String detail = errors.isEmpty()
+                    ? "没有可保存的合法题目"
+                    : String.join("；", errors.stream().limit(3).toList());
+            throw badRequest("批量导入失败：" + detail);
+        }
+
+        QbImportBatch batch;
+        int baseSeqNo;
+        if (existingBatch == null) {
+            batch = new QbImportBatch();
+            batch.setOwnerId(userId);
+            batch.setSubjectId(subject.getId());
+            batch.setPaperId(null);
+            batch.setFileName(safeFileName);
+            batch.setFileType("ai");
+            batch.setFileSize(0L);
+            batch.setTotalParsed(req.getQuestions().size());
+            batch.setImportedCount(insertedIds.size());
+            batch.setSkippedCount(errors.size());
+            batch.setWarningsJson(errors.isEmpty() ? null : toJson(errors));
+            batch.setStatus(errors.isEmpty() ? "SUCCESS" : "PARTIAL");
+            batchMapper.insert(batch);
+            baseSeqNo = 0;
+        } else {
+            batch = existingBatch;
+            baseSeqNo = batchItemMapper.selectMaxSeqNoByBatch(batch.getId());
+            int prevParsed = batch.getTotalParsed() == null ? 0 : batch.getTotalParsed();
+            int prevImported = batch.getImportedCount() == null ? 0 : batch.getImportedCount();
+            int prevSkipped = batch.getSkippedCount() == null ? 0 : batch.getSkippedCount();
+            int newSkipped = prevSkipped + errors.size();
+
+            List<String> mergedWarnings = new ArrayList<>(parseStringList(batch.getWarningsJson()));
+            for (String err : errors) {
+                if (mergedWarnings.size() >= 100) {
+                    break;
+                }
+                mergedWarnings.add(err);
+            }
+            batch.setTotalParsed(prevParsed + req.getQuestions().size());
+            batch.setImportedCount(prevImported + insertedIds.size());
+            batch.setSkippedCount(newSkipped);
+            batch.setWarningsJson(mergedWarnings.isEmpty() ? null : toJson(mergedWarnings));
+            batch.setStatus(newSkipped == 0 ? "SUCCESS" : "PARTIAL");
+            batchMapper.updateById(batch);
+        }
+
+        for (int i = 0; i < insertedIds.size(); i++) {
+            QbImportBatchItem bi = new QbImportBatchItem();
+            bi.setBatchId(batch.getId());
+            bi.setQuestionId(insertedIds.get(i));
+            bi.setSeqNo(baseSeqNo + i + 1);
+            batchItemMapper.insert(bi);
+        }
+
+        ManageVOs.BatchAiImportResultVO vo = new ManageVOs.BatchAiImportResultVO();
+        vo.setBatchId(batch.getId());
+        vo.setSubjectId(subject.getId());
+        vo.setSubjectName(subject.getName());
+        vo.setTotalRequested(req.getQuestions().size());
+        vo.setSavedCount(insertedIds.size());
+        vo.setFailedCount(errors.size());
+        vo.setQuestionIds(insertedIds);
+        vo.setErrors(errors);
+        return vo;
+    }
+
     @Transactional
     public ManageVOs.MyQuestionVO updateQuestion(Long userId, Long questionId, ManageRequests.QuestionSaveReq req) {
         ensurePersonalUser(userId);
@@ -728,11 +877,10 @@ public class PracticeManageService {
         if (paper == null) {
             throw notFound("套卷不存在");
         }
-        if (paper.getOwnerId() == null
-                || paper.getOwnerId() == PaperLoad.PUBLIC_OWNER
-                || !paper.getOwnerId().equals(userId)) {
+        if (paper.getOwnerId() == null || !paper.getOwnerId().equals(userId)) {
             throw forbidden("只能操作自己的个人套卷");
         }
+        SubjectGuards.requireOwnedPersonal(subjectMapper, userId, paper.getSubjectId());
         return paper;
     }
 
@@ -869,9 +1017,6 @@ public class PracticeManageService {
     private static void ensurePersonalUser(Long userId) {
         if (userId == null) {
             throw new PracticeException(PracticeErrorCode.IDENTITY_MISSING, "用户身份不存在，请重新登录");
-        }
-        if (userId == PaperLoad.PUBLIC_OWNER) {
-            throw forbidden("公共题库占位账号（id=1）不允许执行个人题库管理操作");
         }
     }
 

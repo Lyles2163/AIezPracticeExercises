@@ -162,6 +162,23 @@
             <version>3.5.17</version>
         </dependency>
 
+        <!-- 文档解析：支持 Word (.docx / .doc) 与 PDF (.pdf) 文本提取，供 AI 智能导题使用 -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.2.5</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-scratchpad</artifactId>
+            <version>5.2.5</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.5</version>
+        </dependency>
+
 
     </dependencies>
 

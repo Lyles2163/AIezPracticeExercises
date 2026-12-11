@@ -18,17 +18,21 @@ public interface QbSubjectMapper extends BaseMapper<QbSubject> {
     List<QbSubject> selectEnabledSubjects();
 
     /**
-     * 对当前用户可见的启用科目：公共科目（owner_id=1）与当前用户自己的个人科目。
+     * 对当前用户可见的启用科目：公共只读科目 与 当前用户自己的个人科目。
+     * 注意：当 admin（id=1）自建个人科目时其 subject_key 以 u1_ 开头，其他用户不可见。
      * 公共科目排在前，个人科目排在后，各自按 (sort_order, id) 升序。
      */
     @Select("SELECT id, name, owner_id, subject_key, icon, description, sort_order, status "
-            + "FROM qb_subject WHERE status = 1 AND (owner_id = 1 OR owner_id = #{userId}) "
-            + "ORDER BY CASE WHEN owner_id = 1 THEN 0 ELSE 1 END ASC, sort_order ASC, id ASC")
+            + "FROM qb_subject WHERE status = 1 "
+            + "AND ((owner_id = 1 AND (subject_key IS NULL OR subject_key NOT LIKE 'u1\\_%')) OR owner_id = #{userId}) "
+            + "ORDER BY CASE WHEN owner_id = 1 AND (subject_key IS NULL OR subject_key NOT LIKE 'u1\\_%') THEN 0 ELSE 1 END ASC, "
+            + "sort_order ASC, id ASC")
     List<QbSubject> selectVisibleEnabledSubjects(@Param("userId") Long userId);
 
-    /** 当前用户创建的全部个人科目（含停用，按更新时间/ID倒序供管理页使用；排除公共 owner_id=1） */
+    /** 当前用户创建的全部个人科目（含停用，按更新时间/ID倒序供管理页使用；排除公共只读科目） */
     @Select("SELECT id, name, owner_id, subject_key, icon, description, sort_order, status, created_at, updated_at "
-            + "FROM qb_subject WHERE owner_id = #{userId} AND owner_id <> 1 "
+            + "FROM qb_subject WHERE owner_id = #{userId} "
+            + "AND NOT (owner_id = 1 AND (subject_key IS NULL OR subject_key NOT LIKE 'u1\\_%')) "
             + "ORDER BY sort_order ASC, id DESC")
     List<QbSubject> selectPersonalSubjects(@Param("userId") Long userId);
 

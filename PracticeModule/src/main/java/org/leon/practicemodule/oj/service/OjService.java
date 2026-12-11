@@ -200,9 +200,42 @@ public class OjService {
         long submitCount = submissionMapper.countByProblemId(id);
         long acceptedCount = submissionMapper.countAcceptedByProblemId(id);
         return new OjProblemVO(problem.getId(), problem.getSubjectId(), problem.getTitle(),
-                problem.getDescription(), problem.getTemplateCode(), problem.getDifficulty(),
+                problem.getDescription(), sanitizeTemplateCode(problem.getTemplateCode()), problem.getDifficulty(),
                 problem.getTimeLimitMs(), problem.getMemoryLimitMb(), maxSourceBytes,
                 submitCount, acceptedCount, acceptanceRate(submitCount, acceptedCount), samples);
+    }
+
+    /**
+     * 查询当前用户在某道编程题下的最近提交记录（仅本人可见）。
+     */
+    public List<OjSubmissionVO> listMySubmissions(Long userId, Long problemId, int limit) {
+        if (problemId == null || problemId <= 0) {
+            throw badRequest("题目编号不合法");
+        }
+        int safeLimit = Math.min(Math.max(limit, 1), 50);
+        return submissionMapper.selectRecentByUserAndProblem(userId, problemId, safeLimit).stream()
+                .map(OjSubmissionVO::from)
+                .toList();
+    }
+
+    /**
+     * 过滤历史库中残留的 Java / C++ 模板代码（如 {@code public class Main} 或 {@code #include <iostream>}），
+     * 避免已下线语言的模板被回填进 Python 3 / C 编辑器。
+     */
+    static String sanitizeTemplateCode(String templateCode) {
+        if (templateCode == null || templateCode.isBlank()) {
+            return null;
+        }
+        String lower = templateCode.toLowerCase(java.util.Locale.ROOT);
+        boolean looksLikeJava = lower.contains("public class ")
+                || lower.contains("import java.")
+                || lower.contains("system.out.");
+        boolean looksLikeCpp = lower.contains("#include <iostream>")
+                || lower.contains("#include <bits/stdc++.h>")
+                || lower.contains("using namespace std")
+                || lower.contains("std::cin")
+                || lower.contains("std::cout");
+        return (looksLikeJava || looksLikeCpp) ? null : templateCode;
     }
 
     /**

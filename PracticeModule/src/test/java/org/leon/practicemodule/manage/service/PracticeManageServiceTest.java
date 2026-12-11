@@ -104,6 +104,20 @@ class PracticeManageServiceTest {
     }
 
     @Test
+    @DisplayName("id=1 用户（如 admin）也能正常导入自建个人科目（subjectKey 以 u1_ 开头）")
+    void adminUserIdOneCanImportIntoOwnPersonalSubject() {
+        ImportTemplateGenerator.TemplateFile docx = templateGenerator.generate("docx");
+        when(manageMapper.selectMaxSortOrder(any())).thenReturn(0);
+
+        ManageVOs.ImportResultVO vo = service.importDocument(
+                1L, docx.bytes(), docx.fileName(), null, "数据库期末复习重点",
+                false, null, null, null);
+
+        assertEquals("数据库期末复习重点", vo.getSubjectName());
+        assertEquals(5, vo.getImportedCount());
+    }
+
+    @Test
     @DisplayName("公共科目（owner_id=1）和他人科目均拒绝修改与删除（40300）")
     void rejectsNonOwnerSubjectMutations() {
         QbSubject pub = new QbSubject();
@@ -173,5 +187,92 @@ class PracticeManageServiceTest {
         verify(manageMapper).deleteOptionsByQuestionIds(List.of(501L, 502L));
         verify(manageMapper).deleteQuestionsByIds(List.of(501L, 502L));
         verify(batchMapper).deleteById(88L);
+    }
+
+    @Test
+    @DisplayName("batchCreateQuestions 携带 batchId 时追加写入同一导入批次并顺延序号")
+    void batchCreateQuestionsAppendsToExistingBatch() {
+        QbSubject subject = new QbSubject();
+        subject.setId(9L);
+        subject.setOwnerId(USER);
+        subject.setSubjectKey("u20_vocab");
+        subject.setName("四六级词汇");
+        when(subjectMapper.selectById(9L)).thenReturn(subject);
+
+        QbImportBatch existingBatch = new QbImportBatch();
+        existingBatch.setId(88L);
+        existingBatch.setOwnerId(USER);
+        existingBatch.setSubjectId(9L);
+        existingBatch.setTotalParsed(20);
+        existingBatch.setImportedCount(20);
+        existingBatch.setSkippedCount(0);
+        existingBatch.setStatus("SUCCESS");
+        when(batchMapper.selectById(88L)).thenReturn(existingBatch);
+        when(batchItemMapper.selectMaxSeqNoByBatch(88L)).thenReturn(20);
+        when(manageMapper.selectMaxSortOrder(9L)).thenReturn(20);
+
+        ManageRequests.QuestionSaveReq q = new ManageRequests.QuestionSaveReq();
+        q.setType(3);
+        q.setTitle("abandon 表示放弃");
+        q.setAnswerJson("true");
+        q.setAnalysis("正确");
+        q.setDifficulty(1);
+
+        ManageRequests.BatchAiImportReq req = new ManageRequests.BatchAiImportReq();
+        req.setSubjectId(9L);
+        req.setBatchId(88L);
+        req.setSourceFileName("vocab.docx");
+        req.setQuestions(List.of(q));
+
+        ManageVOs.BatchAiImportResultVO vo = service.batchCreateQuestions(USER, req);
+
+        assertEquals(88L, vo.getBatchId());
+        assertEquals(1, vo.getSavedCount());
+        assertEquals(21, existingBatch.getTotalParsed());
+        assertEquals(21, existingBatch.getImportedCount());
+        verify(batchMapper, never()).insert(any(QbImportBatch.class));
+        verify(batchMapper).updateById(existingBatch);
+        verify(batchItemMapper).insert(argThat((QbImportBatchItem bi) -> bi.getBatchId() == 88L && bi.getSeqNo() == 21));
+    }
+
+    @Test
+    @DisplayName("batchCreateQuestions 携带他人 batchId 或科目不匹配时拒绝写入")
+    void batchCreateQuestionsRejectsForeignOrMismatchedBatch() {
+        QbSubject subject = new QbSubject();
+        subject.setId(9L);
+        subject.setOwnerId(USER);
+        subject.setSubjectKey("u20_vocab");
+        subject.setName("四六级词汇");
+        when(subjectMapper.selectById(9L)).thenReturn(subject);
+
+        QbImportBatch foreignBatch = new QbImportBatch();
+        foreignBatch.setId(99L);
+        foreignBatch.setOwnerId(999L);
+        foreignBatch.setSubjectId(9L);
+        when(batchMapper.selectById(99L)).thenReturn(foreignBatch);
+
+        ManageRequests.QuestionSaveReq q = new ManageRequests.QuestionSaveReq();
+        q.setType(3);
+        q.setTitle("测试题");
+        q.setAnswerJson("true");
+
+        ManageRequests.BatchAiImportReq req = new ManageRequests.BatchAiImportReq();
+        req.setSubjectId(9L);
+        req.setBatchId(99L);
+        req.setQuestions(List.of(q));
+
+        assertEquals(PracticeErrorCode.FORBIDDEN,
+                assertThrows(PracticeException.class, () -> service.batchCreateQuestions(USER, req)).errorCode());
+
+        QbImportBatch wrongSubjectBatch = new QbImportBatch();
+        wrongSubjectBatch.setId(100L);
+        wrongSubjectBatch.setOwnerId(USER);
+        wrongSubjectBatch.setSubjectId(10L);
+        when(batchMapper.selectById(100L)).thenReturn(wrongSubjectBatch);
+        req.setBatchId(100L);
+
+        assertEquals(PracticeErrorCode.BAD_REQUEST,
+                assertThrows(PracticeException.class, () -> service.batchCreateQuestions(USER, req)).errorCode());
+        verify(questionMapper, never()).insert(any(QbQuestion.class));
     }
 }

@@ -61,4 +61,12 @@ public class OjController {
     public Result<OjProblemVO> problem(@PathVariable Long id) {
         return Result.success(ojService.getProblem(id));
     }
+
+    @GetMapping("/problem/{id}/submissions")
+    public Result<List<OjSubmissionVO>> mySubmissions(@RequestHeader("X-User-Name") String userName,
+                                                      @PathVariable Long id,
+                                                      @RequestParam(defaultValue = "20") int limit) {
+        Long userId = userIdentityService.resolveUserId(userName);
+        return Result.success(ojService.listMySubmissions(userId, id, limit));
+    }
 }

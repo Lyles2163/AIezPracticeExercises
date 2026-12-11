@@ -43,6 +43,17 @@ public final class ManageRequests {
         private List<Long> ids;
     }
 
+    /** AI 智能识别/MCP 批量写入个人题库请求体。 */
+    @Data
+    public static class BatchAiImportReq {
+        private Long subjectId;
+        private String newSubjectName;
+        private String sourceFileName;
+        /** 可选：追加写入的已有导入批次 ID；为空时新建批次 */
+        private Long batchId;
+        private List<QuestionSaveReq> questions;
+    }
+
     @Data
     public static class PaperPackItemReq {
         private Long questionId;

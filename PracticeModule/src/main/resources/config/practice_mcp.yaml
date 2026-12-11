@@ -1,0 +1,10 @@
+# 刷题模块 MCP 服务端（WebMVC SSE 传输，随 PracticeModule 监听 8102 端口）
+# 对外暴露个人题库查询/建科/批量入库工具，供 AIModule 通过 MCP 直接调用。
+spring:
+  ai:
+    mcp:
+      server:
+        name: practice-mcp-server
+        version: 1.0.0
+        type: SYNC
+        sse-endpoint: /sse

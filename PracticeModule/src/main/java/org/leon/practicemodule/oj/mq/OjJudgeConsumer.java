@@ -65,7 +65,13 @@ public class OjJudgeConsumer {
                 return;
             }
             List<OjTestcase> testcases = testcaseMapper.selectByProblemId(submission.getProblemId());
-            JudgeLanguage language = JudgeLanguage.of(submission.getLanguage());
+            JudgeLanguage language;
+            try {
+                language = JudgeLanguage.of(submission.getLanguage());
+            } catch (IllegalArgumentException e) {
+                submissionMapper.markFinished(submissionId, "CE", 0, testcases.size(), 0, e.getMessage());
+                return;
+            }
 
             OjJudger.Verdict verdict = judger.judge(problem, testcases,
                     submission.getSourceCode(), language);

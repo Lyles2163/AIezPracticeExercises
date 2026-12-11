@@ -10,6 +10,7 @@ import java.util.Date;
  * status 是 PENDING/RUNNING 时表示还没判完，前端应继续轮询。
  */
 public record OjSubmissionVO(Long id,
+                             String language,
                              String status,
                              Integer score,
                              Integer total,
@@ -18,7 +19,7 @@ public record OjSubmissionVO(Long id,
                              Date createTime) implements Serializable {
 
     public static OjSubmissionVO from(OjSubmission s) {
-        return new OjSubmissionVO(s.getId(), s.getStatus(), s.getScore(), s.getTotal(),
+        return new OjSubmissionVO(s.getId(), s.getLanguage(), s.getStatus(), s.getScore(), s.getTotal(),
                 s.getTimeUsedMs(), s.getErrorMsg(), s.getCreateTime());
     }
 }

@@ -181,6 +181,15 @@ public class PracticeManageController {
         return Result.success(manageService.createQuestion(userId, req));
     }
 
+    @LogBiz(value = "AI批量导入个人题目", type = "PRACTICE_AI_BATCH_IMPORT")
+    @PostMapping("/questions/batch-ai")
+    public Result<ManageVOs.BatchAiImportResultVO> batchImportAiQuestions(
+            @RequestHeader("X-User-Name") String userName,
+            @RequestBody ManageRequests.BatchAiImportReq req) {
+        Long userId = userIdentityService.resolveUserId(userName);
+        return Result.success(manageService.batchCreateQuestions(userId, req));
+    }
+
     @LogBiz(value = "编辑个人题目", type = "PRACTICE_QUESTION_UPDATE")
     @PutMapping("/questions/{id}")
     public Result<ManageVOs.MyQuestionVO> updateQuestion(@RequestHeader("X-User-Name") String userName,

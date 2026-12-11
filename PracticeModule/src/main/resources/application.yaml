@@ -18,6 +18,7 @@ spring:
         file-extension: yaml
   config:
     import:
+      - classpath:config/practice_mcp.yaml
       - optional:nacos:PracticeModuleServer.yaml
       - nacos:common-jwt.yaml?group=DEFAULT_GROUP&refreshEnabled=true
   rabbitmq:

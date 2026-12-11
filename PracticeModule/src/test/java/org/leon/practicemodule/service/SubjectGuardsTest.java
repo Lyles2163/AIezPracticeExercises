@@ -71,5 +71,18 @@ class SubjectGuardsTest {
         when(mapper.selectById(3L)).thenReturn(subject(1, 99L));
         assertEquals(PracticeErrorCode.FORBIDDEN, assertThrows(PracticeException.class,
                 () -> SubjectGuards.requireOwnedPersonal(mapper, 10L, 3L)).errorCode());
+
+        // id=1（如 admin）自建的 u1_ 前缀个人科目：本人可管理、可访问，他人不可访问也不可管理
+        QbSubject adminPersonal = subject(1, 1L);
+        adminPersonal.setId(4L);
+        adminPersonal.setSubjectKey("u1_abcdef1234");
+        when(mapper.selectById(4L)).thenReturn(adminPersonal);
+        assertFalse(SubjectGuards.isPublicSubject(adminPersonal));
+        assertDoesNotThrow(() -> SubjectGuards.requireOwnedPersonal(mapper, 1L, 4L));
+        assertDoesNotThrow(() -> SubjectGuards.requireVisible(mapper, 1L, 4L));
+        assertEquals(PracticeErrorCode.FORBIDDEN, assertThrows(PracticeException.class,
+                () -> SubjectGuards.requireVisible(mapper, 10L, 4L)).errorCode());
+        assertEquals(PracticeErrorCode.FORBIDDEN, assertThrows(PracticeException.class,
+                () -> SubjectGuards.requireOwnedPersonal(mapper, 10L, 4L)).errorCode());
     }
 }

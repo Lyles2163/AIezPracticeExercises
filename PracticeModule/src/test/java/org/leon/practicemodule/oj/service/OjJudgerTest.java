@@ -36,7 +36,7 @@ class OjJudgerTest {
         OjJudger judger = new OjJudger(new FakeSandbox(
                 RunResult.ok("3\n", 10), RunResult.ok("12\n", 20)));
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("AC", verdict.status());
         assertEquals(2, verdict.passed());
@@ -50,7 +50,7 @@ class OjJudgerTest {
         FakeSandbox sandbox = new FakeSandbox(RunResult.ok("4", 5), RunResult.ok("12", 5));
         OjJudger judger = new OjJudger(sandbox);
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("WA", verdict.status());
         assertEquals(0, verdict.passed());
@@ -62,7 +62,7 @@ class OjJudgerTest {
     void timeoutIsTle() {
         OjJudger judger = new OjJudger(new FakeSandbox(RunResult.timeout(2000)));
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("TLE", verdict.status());
         assertEquals(2000, verdict.timeUsedMs());
@@ -74,7 +74,7 @@ class OjJudgerTest {
         OjJudger judger = new OjJudger(new FakeSandbox(
                 RunResult.runtimeError("ArrayIndexOutOfBounds", 5)));
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("RE", verdict.status());
         assertTrue(verdict.errorMsg().contains("ArrayIndexOutOfBounds"));
@@ -87,7 +87,7 @@ class OjJudgerTest {
         sandbox.failCompile = true;
         OjJudger judger = new OjJudger(sandbox);
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("CE", verdict.status());
         assertEquals(2, verdict.total(), "CE 也要回用例总数，前端才能显示 0/2");
@@ -98,7 +98,7 @@ class OjJudgerTest {
     void emptyTestcasesIsSystemError() {
         OjJudger judger = new OjJudger(new FakeSandbox());
 
-        OjJudger.Verdict verdict = judger.judge(problem, List.of(), "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, List.of(), "code", JudgeLanguage.PYTHON);
 
         assertEquals("SE", verdict.status());
     }
@@ -109,7 +109,7 @@ class OjJudgerTest {
         OjJudger judger = new OjJudger(new FakeSandbox(
                 RunResult.ok("3\r\n", 1), RunResult.ok("12\n\n", 1)));
 
-        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.JAVA);
+        OjJudger.Verdict verdict = judger.judge(problem, cases, "code", JudgeLanguage.PYTHON);
 
         assertEquals("AC", verdict.status());
         assertNull(verdict.errorMsg());

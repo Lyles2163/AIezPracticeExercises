@@ -11,7 +11,30 @@ import org.leon.practicemodule.pojo.QbSubject;
  */
 public final class SubjectGuards {
 
+    /** id=1 用户（如 admin）自建个人科目的 subject_key 固定前缀，用来与公共只读科目区分 */
+    public static final String PERSONAL_KEY_PREFIX_FOR_PUBLIC_OWNER = "u1_";
+
     private SubjectGuards() {
+    }
+
+    /**
+     * 判定一个科目是否属于公共只读题库：
+     * - owner_id != 1 → 一定是某普通用户的个人科目（非公共）；
+     * - owner_id == 1 且 subject_key 以 "u1_" 开头 → id=1 真实用户（如 admin）自建的个人科目（非公共）；
+     * - owner_id == 1 且 subject_key 为空或不以 "u1_" 开头（如 chinese / math）→ 公共只读科目。
+     */
+    public static boolean isPublicSubject(QbSubject subject) {
+        if (subject == null) {
+            return false;
+        }
+        if (subject.getOwnerId() == null) {
+            return true;
+        }
+        if (subject.getOwnerId() != PaperLoad.PUBLIC_OWNER) {
+            return false;
+        }
+        String key = subject.getSubjectKey();
+        return key == null || !key.startsWith(PERSONAL_KEY_PREFIX_FOR_PUBLIC_OWNER);
     }
 
     public static QbSubject requireEnabled(QbSubjectMapper mapper, Long subjectId) {
@@ -29,13 +52,12 @@ public final class SubjectGuards {
     }
 
     /**
-     * 读路径科目守卫：存在 + 启用 + 可见（公共科目 owner_id=1 或当前用户本人科目）。
+     * 读路径科目守卫：存在 + 启用 + 可见（公共科目 或 当前用户本人科目）。
      * 与 PaperLoad.loadVisible 同口径：ownerId 为 null（仅旧单测夹具）时不误杀。
      */
     public static QbSubject requireVisible(QbSubjectMapper mapper, Long userId, Long subjectId) {
         QbSubject subject = requireEnabled(mapper, subjectId);
-        if (subject.getOwnerId() != null
-                && subject.getOwnerId() != PaperLoad.PUBLIC_OWNER
+        if (!isPublicSubject(subject)
                 && !subject.getOwnerId().equals(userId)) {
             throw new PracticeException(PracticeErrorCode.FORBIDDEN, "无权访问该科目");
         }
@@ -43,7 +65,7 @@ public final class SubjectGuards {
     }
 
     /**
-     * 写路径科目守卫：存在 + 必须归属当前用户且不能是公共科目（owner_id=1）。
+     * 写路径科目守卫：存在 + 必须归属当前用户且不能是公共只读科目。
      * 停用中的个人科目仍允许管理页编辑/启用/删除，因此不限制 status=1。
      */
     public static QbSubject requireOwnedPersonal(QbSubjectMapper mapper, Long userId, Long subjectId) {
@@ -55,7 +77,7 @@ public final class SubjectGuards {
             throw new PracticeException(PracticeErrorCode.NOT_FOUND, "科目不存在");
         }
         if (subject.getOwnerId() == null
-                || subject.getOwnerId() == PaperLoad.PUBLIC_OWNER
+                || isPublicSubject(subject)
                 || !subject.getOwnerId().equals(userId)) {
             throw new PracticeException(PracticeErrorCode.FORBIDDEN, "只能操作自己的个人科目");
         }

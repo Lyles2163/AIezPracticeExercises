@@ -4,6 +4,7 @@ import org.leon.commonjwt.pojo.Result;
 import org.leon.practicemodule.pojo.vo.PageVO;
 import org.leon.practicemodule.pojo.vo.QuestionCurrentVO;
 import org.leon.practicemodule.pojo.vo.QuestionItemVO;
+import org.leon.practicemodule.pojo.vo.QuestionStudyVO;
 import org.leon.practicemodule.service.QuestionReadService;
 import org.leon.practicemodule.service.UserIdentityService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,6 +38,18 @@ public class PracticeQuestionController {
                                                @RequestParam(required = false) Long pageSize) {
         Long userId = userIdentityService.resolveUserId(userName);
         return Result.success(questionReadService.page(userId, subjectId, pageNum, pageSize));
+    }
+
+    /**
+     * 背题/翻卡模式分页取题：返回题干、选项、标准答案与解析，不修改任何作答记录或统计。
+     */
+    @GetMapping("/study")
+    public Result<PageVO<QuestionStudyVO>> study(@RequestHeader("X-User-Name") String userName,
+                                                 @RequestParam Long subjectId,
+                                                 @RequestParam(required = false) Long pageNum,
+                                                 @RequestParam(required = false) Long pageSize) {
+        Long userId = userIdentityService.resolveUserId(userName);
+        return Result.success(questionReadService.studyPage(userId, subjectId, pageNum, pageSize));
     }
 
     /**

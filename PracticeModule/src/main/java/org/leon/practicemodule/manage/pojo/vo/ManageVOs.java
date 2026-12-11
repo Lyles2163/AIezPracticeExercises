@@ -41,6 +41,19 @@ public final class ManageVOs {
         private String paperTitle;
     }
 
+    /** AI 智能识别/MCP 批量写入个人题库结果视图。 */
+    @Data
+    public static class BatchAiImportResultVO {
+        private Long batchId;
+        private Long subjectId;
+        private String subjectName;
+        private int totalRequested;
+        private int savedCount;
+        private int failedCount;
+        private List<Long> questionIds;
+        private List<String> errors;
+    }
+
     @Data
     public static class ImportBatchVO {
         private Long id;

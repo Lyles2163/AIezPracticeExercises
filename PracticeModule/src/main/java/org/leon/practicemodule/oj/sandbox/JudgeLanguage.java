@@ -3,24 +3,20 @@ package org.leon.practicemodule.oj.sandbox;
 import java.util.Locale;
 
 /**
- * 每种语言的判题参数。加一门语言 = 在这里加一个枚举项，
- * 判题器、沙箱、Controller 都不用改。
+ * 每种语言的判题参数。当前仅开放 Python 3 与 C 语言（已下线 Java / C++）。
  *
- * 三种语言都"先编译、再运行"：Python 用 py_compile 做语法检查，
- * 这样语法错误能判成 CE，而不是运行时才崩成 RE。
+ * 两种语言都采用"先编译/语法检查、再运行"：
+ * - Python 3 用 {@code py_compile} 做语法检查，语法错误判成 CE；
+ * - C 语言用 GCC 13（C11 标准，链接数学库 {@code -lm}）编译成可执行文件后运行。
  */
 public enum JudgeLanguage {
-
-    JAVA("java", "eclipse-temurin:17-jdk", "Main.java",
-            "javac -encoding UTF-8 Main.java",
-            "java -Xmx{mem}m Main"),
 
     PYTHON("python3", "python:3.11-slim", "main.py",
             "python3 -m py_compile main.py",
             "python3 main.py"),
 
-    CPP("cpp", "gcc:13", "main.cpp",
-            "g++ -O2 -std=c++17 -o main main.cpp",
+    C("c", "gcc:13", "main.c",
+            "gcc -O2 -std=c11 -o main main.c -lm",
             "./main");
 
     private final String code;
@@ -54,25 +50,26 @@ public enum JudgeLanguage {
         return compileCommand;
     }
 
-    /** {mem} 占位符：Java 需要 -Xmx，Python/C++ 靠 docker --memory 兜底 */
+    /** Python 与 C 均靠 docker --memory 限制内存，命令模板保留接口兼容性 */
     public String runCommand(int memoryLimitMb) {
         return runCommand.replace("{mem}", String.valueOf(memoryLimitMb));
     }
 
     /**
-     * 找不到就抛 IllegalArgumentException，调用方负责转成 40000。
-     * 不用 Optional：语言白名单是硬约束，静默兜底成 java 会让用户"提交 python 却按 java 判"。
+     * 语言白名单解析：空值默认 Python 3；支持 python3/python 与 c；
+     * 其他语言（含已下线的 java / cpp）一律抛 IllegalArgumentException，由上层转为 40000。
      */
     public static JudgeLanguage of(String code) {
         if (code == null || code.isBlank()) {
-            return JAVA;
+            return PYTHON;
         }
         String normalized = code.trim().toLowerCase(Locale.ROOT);
-        for (JudgeLanguage language : values()) {
-            if (language.code.equals(normalized)) {
-                return language;
-            }
+        if ("python".equals(normalized) || "python3".equals(normalized) || "py".equals(normalized)) {
+            return PYTHON;
         }
-        throw new IllegalArgumentException("暂不支持的语言：" + code);
+        if ("c".equals(normalized) || "c11".equals(normalized)) {
+            return C;
+        }
+        throw new IllegalArgumentException("暂不支持的语言：" + code + "（当前仅支持 Python 3 与 C 语言）");
     }
 }

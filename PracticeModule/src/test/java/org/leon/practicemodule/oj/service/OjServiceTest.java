@@ -40,7 +40,7 @@ class OjServiceTest {
     @DisplayName("代码为空 -> 40000，不落库不投递")
     void rejectsBlankCode() {
         PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(1L, "java", "  ")));
+                () -> service.submit(1L, req(1L, "python3", "  ")));
 
         assertEquals(PracticeErrorCode.BAD_REQUEST, ex.errorCode());
         // BaseMapper 的 insert 有 insert(T) 和 insert(Collection<T>) 两个重载，
@@ -50,12 +50,14 @@ class OjServiceTest {
     }
 
     @Test
-    @DisplayName("不支持的语言 -> 40000")
+    @DisplayName("不支持的语言（含已下线的 java / cpp）-> 40000")
     void rejectsUnknownLanguage() {
-        PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(1L, "rust", "fn main(){}")));
-
-        assertEquals(PracticeErrorCode.BAD_REQUEST, ex.errorCode());
+        assertEquals(PracticeErrorCode.BAD_REQUEST, assertThrows(PracticeException.class,
+                () -> service.submit(1L, req(1L, "java", "public class Main{}"))).errorCode());
+        assertEquals(PracticeErrorCode.BAD_REQUEST, assertThrows(PracticeException.class,
+                () -> service.submit(1L, req(1L, "cpp", "int main(){}"))).errorCode());
+        assertEquals(PracticeErrorCode.BAD_REQUEST, assertThrows(PracticeException.class,
+                () -> service.submit(1L, req(1L, "rust", "fn main(){}"))).errorCode());
     }
 
     @Test
@@ -67,7 +69,7 @@ class OjServiceTest {
         when(problemMapper.selectById(9L)).thenReturn(problem);
 
         PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(9L, "java", "class Main{}")));
+                () -> service.submit(1L, req(9L, "python3", "print(1)")));
 
         assertEquals(PracticeErrorCode.CONFLICT, ex.errorCode());
     }
@@ -82,29 +84,26 @@ class OjServiceTest {
         when(testcaseMapper.selectByProblemId(9L)).thenReturn(List.of());
 
         PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(9L, "java", "class Main{}")));
+                () -> service.submit(1L, req(9L, "c", "int main(){return 0;}")));
 
         assertEquals(PracticeErrorCode.CONFLICT, ex.errorCode());
     }
 
     @Test
-    @DisplayName("正常提交 -> 落库后立刻投递，返回 submissionId")
+    @DisplayName("正常提交 C / Python -> 落库后立刻投递，返回 submissionId")
     void publishesAfterInsert() {
         OjProblem problem = new OjProblem();
         problem.setId(9L);
         problem.setStatus(1);
         when(problemMapper.selectById(9L)).thenReturn(problem);
         when(testcaseMapper.selectByProblemId(9L)).thenReturn(List.of(new OjTestcase()));
-        // 模拟数据库回填自增主键
-        // 模拟数据库回填自增主键。先赋给有类型的变量：
-        // BaseMapper 同时有 insert(T) 和 insert(Collection<T>)，直接内联 any() 会被判为引用不明确。
         OjSubmission insertArg = any(OjSubmission.class);
         when(submissionMapper.insert(insertArg)).thenAnswer(inv -> {
             inv.getArgument(0, OjSubmission.class).setId(42L);
             return 1;
         });
 
-        var vo = service.submit(7L, req(9L, "CPP", "int main(){}"));
+        var vo = service.submit(7L, req(9L, "C", "#include <stdio.h>\nint main(){return 0;}"));
 
         assertEquals(42L, vo.submissionId());
         verify(publisher).publish(42L);
@@ -159,6 +158,17 @@ class OjServiceTest {
 
         assertEquals(0L, vo.submitCount());
         assertEquals(0.0, vo.acceptRate());
+    }
+
+    @Test
+    @DisplayName("历史 Java/C++ 模板会被自动过滤，Python/C 模板保留")
+    void sanitizesLegacyJavaAndCppTemplates() {
+        assertEquals(null, OjService.sanitizeTemplateCode("import java.util.Scanner;\npublic class Main {}"));
+        assertEquals(null, OjService.sanitizeTemplateCode("#include <iostream>\nusing namespace std;"));
+        String py = "import sys\nprint(sum(map(int, sys.stdin.read().split())))";
+        assertEquals(py, OjService.sanitizeTemplateCode(py));
+        String c = "#include <stdio.h>\nint main(void) { return 0; }";
+        assertEquals(c, OjService.sanitizeTemplateCode(c));
     }
 
     private static OjSubmitReq req(Long problemId, String language, String code) {

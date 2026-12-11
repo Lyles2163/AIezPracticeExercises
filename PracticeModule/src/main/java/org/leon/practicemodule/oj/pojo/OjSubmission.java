@@ -26,7 +26,7 @@ public class OjSubmission implements Serializable {
     @TableField("problem_id")
     private Long problemId;
 
-    /** java / python3 / cpp */
+    /** python3 / c */
     @TableField("language")
     private String language;
 

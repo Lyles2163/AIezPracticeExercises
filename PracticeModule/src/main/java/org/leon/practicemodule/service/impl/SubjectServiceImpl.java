@@ -7,6 +7,7 @@ import org.leon.practicemodule.pojo.QbSubject;
 import org.leon.practicemodule.pojo.QbUserSubjectStat;
 import org.leon.practicemodule.pojo.vo.SubjectItemVO;
 import org.leon.practicemodule.service.PaperLoad;
+import org.leon.practicemodule.service.SubjectGuards;
 import org.leon.practicemodule.service.SubjectService;
 import org.springframework.stereotype.Service;
 
@@ -64,7 +65,7 @@ public class SubjectServiceImpl implements SubjectService {
         vo.setDescription(subject.getDescription());
         Long ownerId = subject.getOwnerId() == null ? PaperLoad.PUBLIC_OWNER : subject.getOwnerId();
         vo.setOwnerId(ownerId);
-        vo.setPersonal(ownerId != PaperLoad.PUBLIC_OWNER);
+        vo.setPersonal(!SubjectGuards.isPublicSubject(subject));
         vo.setQuestionCount(questionCount);
         if (stat == null) {
             vo.setMyTotal(0);

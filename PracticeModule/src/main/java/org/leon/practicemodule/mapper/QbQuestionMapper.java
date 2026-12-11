@@ -34,6 +34,14 @@ public interface QbQuestionMapper extends BaseMapper<QbQuestion> {
                                             @Param("offset") long offset,
                                             @Param("pageSize") long pageSize);
 
+    /** 背题/翻卡模式分页取题：按 (sort_order, id) 全序返回完整题干、答案与解析。 */
+    @Select("SELECT id, subject_id, type, title, answer_json, analysis, difficulty, tags_json, status, sort_order "
+            + "FROM qb_question WHERE subject_id = #{subjectId} AND status = 1 "
+            + "ORDER BY sort_order, id LIMIT #{offset}, #{pageSize}")
+    List<QbQuestion> selectEnabledStudyPage(@Param("subjectId") Long subjectId,
+                                            @Param("offset") long offset,
+                                            @Param("pageSize") long pageSize);
+
     /**
      * 一批题各自在本科目内的位置序号（裁定四的 index）。
      * 关联子查询每行一次，调用方一批最多 100 题，且内层命中 idx_owner_subject_status_sort。

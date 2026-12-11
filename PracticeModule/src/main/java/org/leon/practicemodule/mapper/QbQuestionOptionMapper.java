@@ -37,4 +37,11 @@ public interface QbQuestionOptionMapper extends BaseMapper<QbQuestionOption> {
             + " <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach>"
             + " ORDER BY question_id, sort_order, id</script>")
     List<QuestionOptionKeyRow> selectOptionKeysByQuestions(@Param("ids") Collection<Long> ids);
+
+    /** 批量取一批题的展示选项（零 N+1），仍不选 is_correct（spec 5.5）。调用方须保证 ids 非空。 */
+    @Select("<script>SELECT id, question_id, option_key, content, sort_order"
+            + " FROM qb_question_option WHERE question_id IN"
+            + " <foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach>"
+            + " ORDER BY question_id, sort_order, id</script>")
+    List<QbQuestionOption> selectDisplayOptionsByQuestions(@Param("ids") Collection<Long> ids);
 }

@@ -20,3 +20,6 @@ spring:
               # 只填 base url，SDK 自己会拼上服务端的 sse-endpoint（默认 /sse）
               # 启动 AIModule 前若开启 MCP 必须先起 UserModule；生产环境默认关闭以解除强顺序依赖
               url: ${USER_MCP_URL:http://localhost:8101}
+            practice-server:
+              # 刷题模块 MCP 服务端（8102 端口 /sse）：提供个人题库查询/建科/批量入库工具
+              url: ${PRACTICE_MCP_URL:http://localhost:8102}

@@ -51,4 +51,12 @@ public interface OjSubmissionMapper extends BaseMapper<OjSubmission> {
     /** 当前用户累计通过（AC）的不同 OJ 题目数 */
     @Select("SELECT COUNT(DISTINCT problem_id) FROM oj_submission WHERE user_id = #{userId} AND status = 'AC'")
     long countSolvedProblemsByUser(@Param("userId") Long userId);
+
+    /** 查询当前用户在指定题目下的最近提交记录（按提交时间/ID 倒序） */
+    @Select("SELECT id, user_id, problem_id, language, status, score, total, time_used_ms, error_msg, create_time "
+            + "FROM oj_submission WHERE user_id = #{userId} AND problem_id = #{problemId} "
+            + "ORDER BY id DESC LIMIT #{limit}")
+    List<OjSubmission> selectRecentByUserAndProblem(@Param("userId") Long userId,
+                                                    @Param("problemId") Long problemId,
+                                                    @Param("limit") int limit);
 }

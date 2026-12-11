@@ -11,9 +11,11 @@ import org.leon.practicemodule.mapper.QbUserFavoriteMapper;
 import org.leon.practicemodule.mapper.QbUserWrongMapper;
 import org.leon.practicemodule.mapper.QuestionPageRow;
 import org.leon.practicemodule.pojo.QbQuestion;
+import org.leon.practicemodule.pojo.QbQuestionOption;
 import org.leon.practicemodule.pojo.vo.PageVO;
 import org.leon.practicemodule.pojo.vo.QuestionCurrentVO;
 import org.leon.practicemodule.pojo.vo.QuestionItemVO;
+import org.leon.practicemodule.pojo.vo.QuestionStudyVO;
 import org.leon.practicemodule.pojo.vo.QuestionVO;
 import org.leon.practicemodule.service.AnswerStatus;
 import org.leon.practicemodule.service.LatestAnswers;
@@ -24,6 +26,7 @@ import org.leon.practicemodule.service.SubjectGuards;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +76,52 @@ public class QuestionReadServiceImpl implements QuestionReadService {
         List<QuestionPageRow> rows =
                 questionMapper.selectEnabledPage(subjectId, param.offset(), param.pageSize());
         return PageVO.of(toItems(userId, param.offset(), rows), total, param.pageNum(), param.pageSize());
+    }
+
+    @Override
+    public PageVO<QuestionStudyVO> studyPage(Long userId, Long subjectId, Long pageNum, Long pageSize) {
+        PracticePages.PageParam param = PracticePages.of(pageNum, pageSize);
+        requireVisibleSubject(userId, subjectId);
+
+        long total = questionMapper.countEnabledBySubject(subjectId);
+        if (total == 0 || param.offset() >= total) {
+            return PageVO.of(List.of(), total, param.pageNum(), param.pageSize());
+        }
+        List<QbQuestion> questions =
+                questionMapper.selectEnabledStudyPage(subjectId, param.offset(), param.pageSize());
+        if (questions.isEmpty()) {
+            return PageVO.of(List.of(), total, param.pageNum(), param.pageSize());
+        }
+
+        List<Long> ids = questions.stream().map(QbQuestion::getId).toList();
+        Map<Long, List<QbQuestionOption>> optMap = new HashMap<>();
+        for (QbQuestionOption opt : optionMapper.selectDisplayOptionsByQuestions(ids)) {
+            optMap.computeIfAbsent(opt.getQuestionId(), k -> new ArrayList<>()).add(opt);
+        }
+        Map<Long, LatestAnswerRow> latest = LatestAnswers.byQuestion(recordMapper, userId, ids);
+        Set<Long> favorited = new HashSet<>(favoriteMapper.selectFavoritedQuestionIds(userId, ids));
+
+        List<QuestionStudyVO> list = new ArrayList<>(questions.size());
+        for (int i = 0; i < questions.size(); i++) {
+            QbQuestion q = questions.get(i);
+            QuestionVO base = masker.toQuestionVO(q, optMap.getOrDefault(q.getId(), List.of()));
+            QuestionStudyVO vo = new QuestionStudyVO();
+            vo.setIndex((int) (param.offset() + i + 1));
+            vo.setQuestionId(base.getQuestionId());
+            vo.setSubjectId(base.getSubjectId());
+            vo.setType(base.getType());
+            vo.setTypeName(base.getTypeName());
+            vo.setTitle(base.getTitle());
+            vo.setOptions(base.getOptions());
+            vo.setAnswerJson(q.getAnswerJson() == null ? "" : q.getAnswerJson());
+            vo.setAnalysis(q.getAnalysis() == null ? "" : q.getAnalysis());
+            vo.setDifficulty(base.getDifficulty());
+            vo.setTags(base.getTags());
+            vo.setAnswerStatus(AnswerStatus.of(latest.get(q.getId())));
+            vo.setFavorited(favorited.contains(q.getId()));
+            list.add(vo);
+        }
+        return PageVO.of(list, total, param.pageNum(), param.pageSize());
     }
 
     private List<QuestionItemVO> toItems(Long userId, long offset, List<QuestionPageRow> rows) {
