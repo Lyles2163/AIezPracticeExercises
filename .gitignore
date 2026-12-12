@@ -38,3 +38,4 @@ deploy/.env
 deploy/data/
 deploy/logs/
 deploy/pids/
+deploy/pet-token.inc

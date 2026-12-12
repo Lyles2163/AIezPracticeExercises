@@ -107,7 +107,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256m
+          # 高于 Erlang vm_memory_high_watermark (256MB)，防止未触发流控先被 Docker OOM Kill
+          memory: 384m
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.5.4

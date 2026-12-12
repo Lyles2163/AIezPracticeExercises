@@ -1,9 +1,14 @@
 package org.leon.practicemodule.oj.sandbox;
 
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 
 /**
- * 每种语言的判题参数。当前仅开放 Python 3 与 C 语言（已下线 Java / C++）。
+ * 每种语言的判题参数。当前默认仅开放 Python 3 演示（服务器内存受限时由 {@code oj.sandbox.allowed-languages} 控制），
+ * 保留 C 语言定义以便日后扩容配置开启。
  *
  * 两种语言都采用"先编译/语法检查、再运行"：
  * - Python 3 用 {@code py_compile} 做语法检查，语法错误判成 CE；
@@ -18,6 +23,9 @@ public enum JudgeLanguage {
     C("c", "gcc:13", "main.c",
             "gcc -O2 -std=c11 -o main main.c -lm",
             "./main");
+
+    /** 仅开放 Python 演示时，前端提交其他语言统一返回的提示文案 */
+    public static final String PYTHON_ONLY_MESSAGE = "服务器内存吃紧，仅可使用 Python 演示";
 
     private final String code;
     private final String image;
@@ -56,20 +64,80 @@ public enum JudgeLanguage {
     }
 
     /**
+     * 尝试解析语言编码：空值默认 Python 3；支持 python3/python/py 与 c/c11；
+     * 其余语言返回 {@link Optional#empty()}。
+     */
+    public static Optional<JudgeLanguage> tryOf(String code) {
+        if (code == null || code.isBlank()) {
+            return Optional.of(PYTHON);
+        }
+        String normalized = code.trim().toLowerCase(Locale.ROOT);
+        if ("python".equals(normalized) || "python3".equals(normalized) || "py".equals(normalized)) {
+            return Optional.of(PYTHON);
+        }
+        if ("c".equals(normalized) || "c11".equals(normalized)) {
+            return Optional.of(C);
+        }
+        return Optional.empty();
+    }
+
+    /**
      * 语言白名单解析：空值默认 Python 3；支持 python3/python 与 c；
      * 其他语言（含已下线的 java / cpp）一律抛 IllegalArgumentException，由上层转为 40000。
      */
     public static JudgeLanguage of(String code) {
-        if (code == null || code.isBlank()) {
-            return PYTHON;
+        return tryOf(code).orElseThrow(() ->
+                new IllegalArgumentException("暂不支持的语言：" + code + "（当前仅支持 Python 3 与 C 语言）"));
+    }
+
+    /**
+     * 解析允许执行的语言列表（逗号分隔，例如 {@code "python3"} 或 {@code "python3,c"}）。
+     * 为空时默认仅允许 {@link #PYTHON}。
+     */
+    public static Set<JudgeLanguage> parseAllowed(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Collections.unmodifiableSet(EnumSet.of(PYTHON));
         }
-        String normalized = code.trim().toLowerCase(Locale.ROOT);
-        if ("python".equals(normalized) || "python3".equals(normalized) || "py".equals(normalized)) {
-            return PYTHON;
+        EnumSet<JudgeLanguage> allowed = EnumSet.noneOf(JudgeLanguage.class);
+        for (String token : csv.split(",")) {
+            if (!token.isBlank()) {
+                allowed.add(of(token));
+            }
         }
-        if ("c".equals(normalized) || "c11".equals(normalized)) {
-            return C;
+        if (allowed.isEmpty()) {
+            allowed.add(PYTHON);
         }
-        throw new IllegalArgumentException("暂不支持的语言：" + code + "（当前仅支持 Python 3 与 C 语言）");
+        return Collections.unmodifiableSet(allowed);
+    }
+
+    /**
+     * 校验提交语言是否位于当前服务器允许启动容器的语言集合中。
+     * 当服务器处于仅 Python 演示模式（仅含 {@link #PYTHON}）时，提交任何非 Python 语言
+     * 统一抛出 {@link #PYTHON_ONLY_MESSAGE}，避免启动非 Python 沙箱容器。
+     */
+    public static JudgeLanguage requireAllowed(String code, Set<JudgeLanguage> allowed) {
+        Set<JudgeLanguage> effective = (allowed == null || allowed.isEmpty())
+                ? Set.of(PYTHON) : allowed;
+        Optional<JudgeLanguage> parsed = tryOf(code);
+        if (parsed.isPresent() && effective.contains(parsed.get())) {
+            return parsed.get();
+        }
+        if (effective.size() == 1 && effective.contains(PYTHON)) {
+            throw new IllegalArgumentException(PYTHON_ONLY_MESSAGE);
+        }
+        if (parsed.isEmpty()) {
+            throw new IllegalArgumentException("暂不支持的语言：" + code);
+        }
+        throw new IllegalArgumentException("当前服务器未开放该语言：" + code);
+    }
+
+    /** 校验已解析的语言是否允许运行容器，不允许时返回统一错误提示。 */
+    public static String disallowedMessage(JudgeLanguage language, Set<JudgeLanguage> allowed) {
+        Set<JudgeLanguage> effective = (allowed == null || allowed.isEmpty())
+                ? Set.of(PYTHON) : allowed;
+        if (effective.size() == 1 && effective.contains(PYTHON)) {
+            return PYTHON_ONLY_MESSAGE;
+        }
+        return "当前服务器未开放该语言：" + (language == null ? "unknown" : language.code());
     }
 }

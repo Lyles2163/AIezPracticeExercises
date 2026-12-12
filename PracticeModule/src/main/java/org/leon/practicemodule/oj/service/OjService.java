@@ -16,10 +16,12 @@ import org.leon.practicemodule.oj.pojo.vo.OjSubmissionVO;
 import org.leon.practicemodule.oj.pojo.vo.OjSubmitVO;
 import org.leon.practicemodule.oj.pojo.vo.OjTestcaseSampleVO;
 import org.leon.practicemodule.oj.sandbox.JudgeLanguage;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * OJ（Online Judge）核心业务服务。
@@ -47,6 +49,16 @@ public class OjService {
     private final OjJudgePublisher publisher;
     /** 源码最大字节数，构造时注入，不可变 */
     private final int maxSourceBytes;
+    /** 当前服务器允许判题的语言集合（默认仅 Python 3） */
+    private final Set<JudgeLanguage> allowedLanguages;
+
+    public OjService(OjProblemMapper problemMapper,
+                     OjTestcaseMapper testcaseMapper,
+                     OjSubmissionMapper submissionMapper,
+                     OjJudgePublisher publisher,
+                     int maxSourceBytes) {
+        this(problemMapper, testcaseMapper, submissionMapper, publisher, maxSourceBytes, "python3");
+    }
 
     /**
      * 构造器注入所有依赖。
@@ -56,17 +68,21 @@ public class OjService {
      * @param submissionMapper 提交记录 Mapper
      * @param publisher        判题 MQ 发布者
      * @param maxSourceBytes   源码最大字节数，读取配置 {@code oj.sandbox.max-source-bytes}，缺省 65536
+     * @param allowedLanguages 允许提交判题的语言白名单，读取配置 {@code oj.sandbox.allowed-languages}，缺省 {@code python3}
      */
+    @Autowired
     public OjService(OjProblemMapper problemMapper,
                      OjTestcaseMapper testcaseMapper,
                      OjSubmissionMapper submissionMapper,
                      OjJudgePublisher publisher,
-                     @Value("${oj.sandbox.max-source-bytes:65536}") int maxSourceBytes) {
+                     @Value("${oj.sandbox.max-source-bytes:65536}") int maxSourceBytes,
+                     @Value("${oj.sandbox.allowed-languages:python3}") String allowedLanguages) {
         this.problemMapper = problemMapper;
         this.testcaseMapper = testcaseMapper;
         this.submissionMapper = submissionMapper;
         this.publisher = publisher;
         this.maxSourceBytes = maxSourceBytes;
+        this.allowedLanguages = JudgeLanguage.parseAllowed(allowedLanguages);
     }
 
     /**
@@ -99,10 +115,10 @@ public class OjService {
             throw badRequest("代码长度超出限制");
         }
 
-        // 2. 语言合法性校验
+        // 2. 语言合法性与服务器可用语言校验（非允许语言直接拦截，不落库、不入队、不启容器）
         JudgeLanguage language;
         try {
-            language = JudgeLanguage.of(req.getLanguage());
+            language = JudgeLanguage.requireAllowed(req.getLanguage(), allowedLanguages);
         } catch (IllegalArgumentException e) {
             throw badRequest(e.getMessage());
         }

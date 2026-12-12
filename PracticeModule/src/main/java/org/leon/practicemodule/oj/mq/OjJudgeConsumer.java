@@ -13,6 +13,8 @@ import org.leon.practicemodule.oj.sandbox.JudgeLanguage;
 import org.leon.practicemodule.oj.service.OjJudger;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -30,15 +32,26 @@ public class OjJudgeConsumer {
     private final OjProblemMapper problemMapper;
     private final OjTestcaseMapper testcaseMapper;
     private final OjJudger judger;
+    private final Set<JudgeLanguage> allowedLanguages;
 
     public OjJudgeConsumer(OjSubmissionMapper submissionMapper,
                            OjProblemMapper problemMapper,
                            OjTestcaseMapper testcaseMapper,
                            OjJudger judger) {
+        this(submissionMapper, problemMapper, testcaseMapper, judger, "python3");
+    }
+
+    @Autowired
+    public OjJudgeConsumer(OjSubmissionMapper submissionMapper,
+                           OjProblemMapper problemMapper,
+                           OjTestcaseMapper testcaseMapper,
+                           OjJudger judger,
+                           @Value("${oj.sandbox.allowed-languages:python3}") String allowedLanguages) {
         this.submissionMapper = submissionMapper;
         this.problemMapper = problemMapper;
         this.testcaseMapper = testcaseMapper;
         this.judger = judger;
+        this.allowedLanguages = JudgeLanguage.parseAllowed(allowedLanguages);
     }
 
     @RabbitListener(queues = OjJudgeMqConfig.JUDGE_QUEUE)
@@ -67,7 +80,7 @@ public class OjJudgeConsumer {
             List<OjTestcase> testcases = testcaseMapper.selectByProblemId(submission.getProblemId());
             JudgeLanguage language;
             try {
-                language = JudgeLanguage.of(submission.getLanguage());
+                language = JudgeLanguage.requireAllowed(submission.getLanguage(), allowedLanguages);
             } catch (IllegalArgumentException e) {
                 submissionMapper.markFinished(submissionId, "CE", 0, testcases.size(), 0, e.getMessage());
                 return;
