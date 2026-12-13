@@ -21,6 +21,12 @@ public final class ManageVOs {
         private Integer status;
         private long questionCount;
         private long paperCount;
+        private String shareStatus;
+        private String submitNote;
+        private String reviewNote;
+        private Long submittedAt;
+        private Long reviewedAt;
+        private boolean shareReset;
         private Long createdAt;
         private Long updatedAt;
     }

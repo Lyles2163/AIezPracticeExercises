@@ -20,6 +20,8 @@ import org.leon.practicemodule.pojo.vo.StatDeltaVO;
 import org.leon.practicemodule.service.AnswerGrader;
 import org.leon.practicemodule.service.AnswerService;
 import org.leon.practicemodule.service.SubjectGuards;
+import org.leon.practicemodule.share.mapper.ResourceShareMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -45,6 +47,7 @@ public class AnswerServiceImpl implements AnswerService {
     private final QbUserSubjectStatMapper statMapper;
     private final QbSubjectMapper subjectMapper;
     private final AnswerGrader grader;
+    private final ResourceShareMapper shareMapper;
 
     public AnswerServiceImpl(QbQuestionMapper questionMapper,
                              QbQuestionOptionMapper optionMapper,
@@ -53,6 +56,18 @@ public class AnswerServiceImpl implements AnswerService {
                              QbUserSubjectStatMapper statMapper,
                              QbSubjectMapper subjectMapper,
                              AnswerGrader grader) {
+        this(questionMapper, optionMapper, recordMapper, wrongMapper, statMapper, subjectMapper, grader, null);
+    }
+
+    @Autowired
+    public AnswerServiceImpl(QbQuestionMapper questionMapper,
+                             QbQuestionOptionMapper optionMapper,
+                             QbUserAnswerRecordMapper recordMapper,
+                             QbUserWrongMapper wrongMapper,
+                             QbUserSubjectStatMapper statMapper,
+                             QbSubjectMapper subjectMapper,
+                             AnswerGrader grader,
+                             ResourceShareMapper shareMapper) {
         this.questionMapper = questionMapper;
         this.optionMapper = optionMapper;
         this.recordMapper = recordMapper;
@@ -60,6 +75,7 @@ public class AnswerServiceImpl implements AnswerService {
         this.statMapper = statMapper;
         this.subjectMapper = subjectMapper;
         this.grader = grader;
+        this.shareMapper = shareMapper;
     }
 
     @Override
@@ -200,7 +216,7 @@ public class AnswerServiceImpl implements AnswerService {
         if (!question.getSubjectId().equals(subjectId)) {
             throw badRequest("题目不属于该科目");
         }
-        SubjectGuards.requireVisible(subjectMapper, userId, question.getSubjectId());
+        SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, question.getSubjectId());
         return question;
     }
 

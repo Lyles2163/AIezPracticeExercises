@@ -4,6 +4,8 @@ import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
 import org.leon.practicemodule.pojo.QbSubject;
+import org.leon.practicemodule.share.mapper.ResourceShareMapper;
+import org.leon.practicemodule.share.pojo.ShareConstants;
 
 /**
  * 科目存在且启用的校验。第三个读接口出现时才抽出来（规则三次）——
@@ -52,16 +54,26 @@ public final class SubjectGuards {
     }
 
     /**
-     * 读路径科目守卫：存在 + 启用 + 可见（公共科目 或 当前用户本人科目）。
+     * 读路径科目守卫：存在 + 启用 + 可见（公共科目、已审核共享科目 或 当前用户本人科目）。
      * 与 PaperLoad.loadVisible 同口径：ownerId 为 null（仅旧单测夹具）时不误杀。
      */
     public static QbSubject requireVisible(QbSubjectMapper mapper, Long userId, Long subjectId) {
+        return requireVisible(mapper, null, userId, subjectId);
+    }
+
+    public static QbSubject requireVisible(QbSubjectMapper mapper,
+                                           ResourceShareMapper shareMapper,
+                                           Long userId,
+                                           Long subjectId) {
         QbSubject subject = requireEnabled(mapper, subjectId);
-        if (!isPublicSubject(subject)
-                && !subject.getOwnerId().equals(userId)) {
-            throw new PracticeException(PracticeErrorCode.FORBIDDEN, "无权访问该科目");
+        if (isPublicSubject(subject) || subject.getOwnerId().equals(userId)) {
+            return subject;
         }
-        return subject;
+        if (shareMapper != null
+                && shareMapper.countApproved(ShareConstants.TYPE_SUBJECT, subjectId) > 0) {
+            return subject;
+        }
+        throw new PracticeException(PracticeErrorCode.FORBIDDEN, "无权访问该科目");
     }
 
     /**

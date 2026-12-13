@@ -34,6 +34,10 @@ import org.leon.practicemodule.service.PaperStructureValidator;
 import org.leon.practicemodule.service.PracticeMasker;
 import org.leon.practicemodule.service.PracticePages;
 import org.leon.practicemodule.service.SubjectGuards;
+import org.leon.practicemodule.share.pojo.QbResourceShare;
+import org.leon.practicemodule.share.pojo.ShareConstants;
+import org.leon.practicemodule.share.service.ShareReviewService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,6 +88,7 @@ public class PracticeManageService {
     private final ImportTemplateGenerator templateGenerator;
     private final PaperPackager paperPackager;
     private final QuestionPayloadValidator payloadValidator;
+    private final ShareReviewService shareReviewService;
 
     public PracticeManageService(QbSubjectMapper subjectMapper,
                                  QbQuestionMapper questionMapper,
@@ -97,6 +102,25 @@ public class PracticeManageService {
                                  ImportTemplateGenerator templateGenerator,
                                  PaperPackager paperPackager,
                                  QuestionPayloadValidator payloadValidator) {
+        this(subjectMapper, questionMapper, optionMapper, paperMapper, batchMapper,
+                batchItemMapper, manageMapper, extractor, textParser, templateGenerator,
+                paperPackager, payloadValidator, null);
+    }
+
+    @Autowired
+    public PracticeManageService(QbSubjectMapper subjectMapper,
+                                 QbQuestionMapper questionMapper,
+                                 QbQuestionOptionMapper optionMapper,
+                                 QbPaperMapper paperMapper,
+                                 QbImportBatchMapper batchMapper,
+                                 QbImportBatchItemMapper batchItemMapper,
+                                 MyQuestionManageMapper manageMapper,
+                                 DocumentTextExtractor extractor,
+                                 QuestionTextParser textParser,
+                                 ImportTemplateGenerator templateGenerator,
+                                 PaperPackager paperPackager,
+                                 QuestionPayloadValidator payloadValidator,
+                                 ShareReviewService shareReviewService) {
         this.subjectMapper = subjectMapper;
         this.questionMapper = questionMapper;
         this.optionMapper = optionMapper;
@@ -109,6 +133,7 @@ public class PracticeManageService {
         this.templateGenerator = templateGenerator;
         this.paperPackager = paperPackager;
         this.payloadValidator = payloadValidator;
+        this.shareReviewService = shareReviewService;
     }
 
     // ==================== 1. 个人科目管理 ====================
@@ -122,20 +147,18 @@ public class PracticeManageService {
         List<Long> ids = subjects.stream().map(QbSubject::getId).toList();
         Map<Long, Long> qCounts = toCountMap(subjectMapper.countAllQuestionRows(ids));
         Map<Long, Long> pCounts = toCountMap(subjectMapper.countPersonalPaperRows(userId, ids));
+        Map<Long, QbResourceShare> shares = shareReviewService == null
+                ? Map.of()
+                : shareReviewService.loadShareMap(ShareConstants.TYPE_SUBJECT, ids);
 
         List<ManageVOs.MySubjectVO> out = new ArrayList<>(subjects.size());
         for (QbSubject s : subjects) {
-            ManageVOs.MySubjectVO vo = new ManageVOs.MySubjectVO();
-            vo.setId(s.getId());
-            vo.setName(s.getName());
-            vo.setSubjectKey(s.getSubjectKey());
-            vo.setIcon(s.getIcon());
-            vo.setDescription(s.getDescription());
-            vo.setStatus(s.getStatus());
-            vo.setQuestionCount(qCounts.getOrDefault(s.getId(), 0L));
-            vo.setPaperCount(pCounts.getOrDefault(s.getId(), 0L));
-            vo.setCreatedAt(s.getCreatedAt() == null ? null : s.getCreatedAt().getTime());
-            vo.setUpdatedAt(s.getUpdatedAt() == null ? null : s.getUpdatedAt().getTime());
+            ManageVOs.MySubjectVO vo = toSubjectVo(
+                    s,
+                    qCounts.getOrDefault(s.getId(), 0L),
+                    pCounts.getOrDefault(s.getId(), 0L),
+                    shares.get(s.getId()),
+                    false);
             out.add(vo);
         }
         return out;
@@ -183,11 +206,15 @@ public class PracticeManageService {
             subject.setStatus(req.getStatus());
         }
         subjectMapper.updateById(subject);
+        boolean reset = resetSubjectShareOnEdit(subjectId, userId, "修改个人科目信息");
+        QbResourceShare share = shareReviewService == null
+                ? null
+                : shareReviewService.loadShareMap(ShareConstants.TYPE_SUBJECT, List.of(subjectId)).get(subjectId);
         long qCount = toCountMap(subjectMapper.countAllQuestionRows(List.of(subjectId)))
                 .getOrDefault(subjectId, 0L);
         long pCount = toCountMap(subjectMapper.countPersonalPaperRows(userId, List.of(subjectId)))
                 .getOrDefault(subjectId, 0L);
-        return toSubjectVo(subject, qCount, pCount);
+        return toSubjectVo(subject, qCount, pCount, share, reset);
     }
 
     @Transactional
@@ -217,6 +244,9 @@ public class PracticeManageService {
             manageMapper.deleteQuestionsByIds(qIds);
         }
         subjectMapper.deleteById(subjectId);
+        if (shareReviewService != null) {
+            shareReviewService.cleanupDeletedResource(ShareConstants.TYPE_SUBJECT, subjectId);
+        }
     }
 
     // ==================== 2. 文档上传导入与模板 ====================
@@ -346,6 +376,10 @@ public class PracticeManageService {
             batchItemMapper.insert(item);
         }
 
+        if (subjectId != null) {
+            resetSubjectShareOnEdit(subject.getId(), userId, "向科目导入新题目");
+        }
+
         ManageVOs.ImportResultVO vo = new ManageVOs.ImportResultVO();
         vo.setBatchId(batch.getId());
         vo.setSubjectId(subject.getId());
@@ -436,6 +470,7 @@ public class PracticeManageService {
                 batchItemMapper.deleteByQuestionIds(questionIds);
                 manageMapper.deleteOptionsByQuestionIds(questionIds);
                 manageMapper.deleteQuestionsByIds(questionIds);
+                resetSubjectShareOnEdit(batch.getSubjectId(), userId, "撤回导入批次并删除题目");
             }
         }
         batchItemMapper.deleteByBatch(batchId);
@@ -518,6 +553,7 @@ public class PracticeManageService {
         questionMapper.insert(q);
 
         List<QbQuestionOption> savedOptions = saveOptions(q.getId(), norm.options());
+        resetSubjectShareOnEdit(subject.getId(), userId, "新增科目题目");
         return toQuestionVo(q, subject.getName(), savedOptions);
     }
 
@@ -658,6 +694,10 @@ public class PracticeManageService {
             batchItemMapper.insert(bi);
         }
 
+        if (req.getSubjectId() != null) {
+            resetSubjectShareOnEdit(subject.getId(), userId, "AI 批量导入新题目");
+        }
+
         ManageVOs.BatchAiImportResultVO vo = new ManageVOs.BatchAiImportResultVO();
         vo.setBatchId(batch.getId());
         vo.setSubjectId(subject.getId());
@@ -681,6 +721,7 @@ public class PracticeManageService {
             ensureNotReferencedByOtherPapers(userId, existing.getSubjectId(), Set.of(questionId));
         }
 
+        Long prevSubjectId = existing.getSubjectId();
         QuestionPayloadValidator.NormalizedQuestion norm = payloadValidator.validateAndNormalize(req);
         existing.setSubjectId(targetSubjectId);
         existing.setType(norm.type());
@@ -694,6 +735,10 @@ public class PracticeManageService {
 
         manageMapper.deleteOptionsByQuestionIds(List.of(questionId));
         List<QbQuestionOption> savedOptions = saveOptions(questionId, norm.options());
+        resetSubjectShareOnEdit(targetSubjectId, userId, "编辑科目题目");
+        if (!prevSubjectId.equals(targetSubjectId)) {
+            resetSubjectShareOnEdit(prevSubjectId, userId, "移出科目题目");
+        }
         return toQuestionVo(existing, targetSubject.getName(), savedOptions);
     }
 
@@ -714,7 +759,11 @@ public class PracticeManageService {
         }
         batchItemMapper.deleteByQuestionIds(uniqueIds);
         manageMapper.deleteOptionsByQuestionIds(uniqueIds);
-        return manageMapper.deleteQuestionsByIds(uniqueIds);
+        int deleted = manageMapper.deleteQuestionsByIds(uniqueIds);
+        for (Long sId : idsBySubject.keySet()) {
+            resetSubjectShareOnEdit(sId, userId, "删除科目题目");
+        }
+        return deleted;
     }
 
     // ==================== 4. 个人套卷管理 ====================
@@ -951,7 +1000,22 @@ public class PracticeManageService {
         return subject;
     }
 
+    private boolean resetSubjectShareOnEdit(Long subjectId, Long userId, String reason) {
+        if (shareReviewService == null || subjectId == null) {
+            return false;
+        }
+        return shareReviewService.resetToPrivateOnEdit(ShareConstants.TYPE_SUBJECT, subjectId, userId, reason);
+    }
+
     private static ManageVOs.MySubjectVO toSubjectVo(QbSubject s, long qCount, long pCount) {
+        return toSubjectVo(s, qCount, pCount, null, false);
+    }
+
+    private static ManageVOs.MySubjectVO toSubjectVo(QbSubject s,
+                                                     long qCount,
+                                                     long pCount,
+                                                     QbResourceShare share,
+                                                     boolean shareReset) {
         ManageVOs.MySubjectVO vo = new ManageVOs.MySubjectVO();
         vo.setId(s.getId());
         vo.setName(s.getName());
@@ -961,6 +1025,12 @@ public class PracticeManageService {
         vo.setStatus(s.getStatus());
         vo.setQuestionCount(qCount);
         vo.setPaperCount(pCount);
+        vo.setShareStatus(share == null ? ShareConstants.STATUS_PRIVATE : share.getShareStatus());
+        vo.setSubmitNote(share == null ? null : share.getSubmitNote());
+        vo.setReviewNote(share == null ? null : share.getReviewNote());
+        vo.setSubmittedAt(share == null || share.getSubmittedAt() == null ? null : share.getSubmittedAt().getTime());
+        vo.setReviewedAt(share == null || share.getReviewedAt() == null ? null : share.getReviewedAt().getTime());
+        vo.setShareReset(shareReset);
         vo.setCreatedAt(s.getCreatedAt() == null ? null : s.getCreatedAt().getTime());
         vo.setUpdatedAt(s.getUpdatedAt() == null ? null : s.getUpdatedAt().getTime());
         return vo;

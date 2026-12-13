@@ -23,6 +23,8 @@ import org.leon.practicemodule.service.PracticeMasker;
 import org.leon.practicemodule.service.PracticePages;
 import org.leon.practicemodule.service.QuestionReadService;
 import org.leon.practicemodule.service.SubjectGuards;
+import org.leon.practicemodule.share.mapper.ResourceShareMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -46,6 +48,7 @@ public class QuestionReadServiceImpl implements QuestionReadService {
     private final QbUserWrongMapper wrongMapper;
     private final QbQuestionOptionMapper optionMapper;
     private final PracticeMasker masker;
+    private final ResourceShareMapper shareMapper;
 
     public QuestionReadServiceImpl(QbQuestionMapper questionMapper,
                                    QbUserAnswerRecordMapper recordMapper,
@@ -54,6 +57,19 @@ public class QuestionReadServiceImpl implements QuestionReadService {
                                    QbUserWrongMapper wrongMapper,
                                    QbQuestionOptionMapper optionMapper,
                                    PracticeMasker masker) {
+        this(questionMapper, recordMapper, favoriteMapper, subjectMapper,
+                wrongMapper, optionMapper, masker, null);
+    }
+
+    @Autowired
+    public QuestionReadServiceImpl(QbQuestionMapper questionMapper,
+                                   QbUserAnswerRecordMapper recordMapper,
+                                   QbUserFavoriteMapper favoriteMapper,
+                                   QbSubjectMapper subjectMapper,
+                                   QbUserWrongMapper wrongMapper,
+                                   QbQuestionOptionMapper optionMapper,
+                                   PracticeMasker masker,
+                                   ResourceShareMapper shareMapper) {
         this.questionMapper = questionMapper;
         this.recordMapper = recordMapper;
         this.favoriteMapper = favoriteMapper;
@@ -61,6 +77,7 @@ public class QuestionReadServiceImpl implements QuestionReadService {
         this.wrongMapper = wrongMapper;
         this.optionMapper = optionMapper;
         this.masker = masker;
+        this.shareMapper = shareMapper;
     }
 
     @Override
@@ -149,7 +166,7 @@ public class QuestionReadServiceImpl implements QuestionReadService {
     }
 
     private void requireVisibleSubject(Long userId, Long subjectId) {
-        SubjectGuards.requireVisible(subjectMapper, userId, subjectId);
+        SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, subjectId);
     }
 
     @Override

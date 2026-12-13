@@ -16,5 +16,28 @@ public record OjProblemVO(Long id,
                           Long submitCount,
                           Long acceptedCount,
                           Double acceptRate,
-                          List<OjTestcaseSampleVO> samples) implements Serializable {
+                          List<OjTestcaseSampleVO> samples,
+                          Long ownerId,
+                          String authorName,
+                          boolean personal,
+                          boolean shared,
+                          String shareStatus) implements Serializable {
+
+    public OjProblemVO(Long id,
+                       Long subjectId,
+                       String title,
+                       String description,
+                       String templateCode,
+                       Integer difficulty,
+                       Integer timeLimitMs,
+                       Integer memoryLimitMb,
+                       Integer maxSourceBytes,
+                       Long submitCount,
+                       Long acceptedCount,
+                       Double acceptRate,
+                       List<OjTestcaseSampleVO> samples) {
+        this(id, subjectId, title, description, templateCode, difficulty, timeLimitMs, memoryLimitMb,
+                maxSourceBytes, submitCount, acceptedCount, acceptRate, samples,
+                null, null, false, false, null);
+    }
 }

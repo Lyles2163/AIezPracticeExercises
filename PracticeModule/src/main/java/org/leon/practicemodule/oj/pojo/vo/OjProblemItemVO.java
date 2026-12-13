@@ -15,5 +15,22 @@ public record OjProblemItemVO(Long id,
                               Integer memoryLimitMb,
                               Long submitCount,
                               Long acceptedCount,
-                              Double acceptRate) implements Serializable {
+                              Double acceptRate,
+                              Long ownerId,
+                              String authorName,
+                              boolean personal,
+                              boolean shared,
+                              String shareStatus) implements Serializable {
+
+    public OjProblemItemVO(Long id,
+                           String title,
+                           Integer difficulty,
+                           Integer timeLimitMs,
+                           Integer memoryLimitMb,
+                           Long submitCount,
+                           Long acceptedCount,
+                           Double acceptRate) {
+        this(id, title, difficulty, timeLimitMs, memoryLimitMb,
+                submitCount, acceptedCount, acceptRate, null, null, false, false, null);
+    }
 }

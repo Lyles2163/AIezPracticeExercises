@@ -156,4 +156,58 @@ public final class QuestionImportDtos {
         private String subjectName;
         private Long batchId;
     }
+
+    // ==================== AI 编程题提取与 MCP 落库 ====================
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ExtractedOjTestcase {
+        private String inputData;
+        private String expectedOutput;
+        private boolean sample;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ExtractedOjProblem {
+        private String title;
+        private String description;
+        private String templateCode;
+        /** 1简单 2中等 3困难 */
+        private Integer difficulty;
+        private Integer timeLimitMs;
+        private Integer memoryLimitMb;
+        private List<ExtractedOjTestcase> testcases = new ArrayList<>();
+    }
+
+    @Data
+    public static class ExtractOjResponse {
+        private String fileName;
+        private String fileType;
+        private int extractedChars;
+        private boolean truncated;
+        private String modelUsed;
+        private List<ExtractedOjProblem> problems = new ArrayList<>();
+        private List<String> warnings = new ArrayList<>();
+    }
+
+    @Data
+    public static class CommitOjRequest {
+        private String sourceFileName;
+        private List<ExtractedOjProblem> problems = new ArrayList<>();
+    }
+
+    @Data
+    public static class CommitOjResponse {
+        /** "mcp" 或 "http-fallback" */
+        private String via;
+        private String mcpToolName;
+        private int totalRequested;
+        private int savedCount;
+        private int failedCount;
+        private List<Long> problemIds = new ArrayList<>();
+        private List<String> errors = new ArrayList<>();
+    }
 }

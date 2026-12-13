@@ -7,7 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.leon.practicemodule.manage.pojo.ManageRequests;
 import org.leon.practicemodule.manage.pojo.vo.ManageVOs;
 import org.leon.practicemodule.manage.service.PracticeManageService;
+import org.leon.practicemodule.oj.pojo.OjManageRequests;
+import org.leon.practicemodule.oj.pojo.vo.OjManageVOs;
+import org.leon.practicemodule.oj.service.OjManageService;
 import org.leon.practicemodule.service.UserIdentityService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Service;
@@ -31,11 +35,20 @@ public class PracticeQuestionBankMcpTools {
 
     private final PracticeManageService manageService;
     private final UserIdentityService userIdentityService;
+    private final OjManageService ojManageService;
 
     public PracticeQuestionBankMcpTools(PracticeManageService manageService,
                                         UserIdentityService userIdentityService) {
+        this(manageService, userIdentityService, null);
+    }
+
+    @Autowired
+    public PracticeQuestionBankMcpTools(PracticeManageService manageService,
+                                        UserIdentityService userIdentityService,
+                                        OjManageService ojManageService) {
         this.manageService = manageService;
         this.userIdentityService = userIdentityService;
+        this.ojManageService = ojManageService;
     }
 
     @Tool(name = "listPersonalSubjects",
@@ -103,6 +116,36 @@ public class PracticeQuestionBankMcpTools {
             return writeOk(Map.of("result", result));
         } catch (Exception e) {
             log.warn("[practice-mcp] importPersonalQuestions 失败: userName={} msg={}", userName, e.getMessage());
+            return writeError(e.getMessage());
+        }
+    }
+
+    @Tool(name = "importPersonalOjProblems",
+            description = "将 AI 从文档中提取的编程题（含题面、时空限制、示例用例与隐藏测试用例）批量写入指定用户的个人 OJ 编程题库")
+    public String importPersonalOjProblems(
+            @ToolParam(description = "当前登录用户名（来自网关 X-User-Name）") String userName,
+            @ToolParam(description = "来源文件名") String sourceFileName,
+            @ToolParam(description = "编程题列表 JSON 数组，每项含 title、description、difficulty(1-3)、timeLimitMs、memoryLimitMb、templateCode、testcases([{inputData,expectedOutput,sample}])") String problemsJson) {
+        try {
+            if (ojManageService == null) {
+                return writeError("个人编程题管理服务暂不可用");
+            }
+            Long userId = userIdentityService.resolveUserId(userName);
+            if (problemsJson == null || problemsJson.isBlank()) {
+                return writeError("problemsJson 不能为空");
+            }
+            List<OjManageRequests.SaveOjProblemReq> problems = MAPPER.readValue(
+                    problemsJson, new TypeReference<List<OjManageRequests.SaveOjProblemReq>>() {
+                    });
+            OjManageRequests.BatchCreateOjProblemsReq req = new OjManageRequests.BatchCreateOjProblemsReq();
+            req.setSourceFileName(sourceFileName);
+            req.setProblems(problems);
+            OjManageVOs.BatchOjCreateResultVO result = ojManageService.batchCreateProblems(userId, req);
+            log.info("[practice-mcp] importPersonalOjProblems 成功: user={} saved={} failed={}",
+                    userName, result.getSavedCount(), result.getFailedCount());
+            return writeOk(Map.of("result", result));
+        } catch (Exception e) {
+            log.warn("[practice-mcp] importPersonalOjProblems 失败: userName={} msg={}", userName, e.getMessage());
             return writeError(e.getMessage());
         }
     }

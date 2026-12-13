@@ -18,6 +18,8 @@ import org.leon.practicemodule.service.PaperStructure;
 import org.leon.practicemodule.service.PaperStructureParser;
 import org.leon.practicemodule.service.PracticePages;
 import org.leon.practicemodule.service.SubjectGuards;
+import org.leon.practicemodule.share.mapper.ResourceShareMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -35,21 +37,32 @@ public class PaperServiceImpl implements PaperService {
     private final QbSubjectMapper subjectMapper;
     private final QbExamAttemptMapper attemptMapper;
     private final QbUserAnswerRecordMapper recordMapper;
+    private final ResourceShareMapper shareMapper;
 
     public PaperServiceImpl(QbPaperMapper paperMapper,
                             QbSubjectMapper subjectMapper,
                             QbExamAttemptMapper attemptMapper,
                             QbUserAnswerRecordMapper recordMapper) {
+        this(paperMapper, subjectMapper, attemptMapper, recordMapper, null);
+    }
+
+    @Autowired
+    public PaperServiceImpl(QbPaperMapper paperMapper,
+                            QbSubjectMapper subjectMapper,
+                            QbExamAttemptMapper attemptMapper,
+                            QbUserAnswerRecordMapper recordMapper,
+                            ResourceShareMapper shareMapper) {
         this.paperMapper = paperMapper;
         this.subjectMapper = subjectMapper;
         this.attemptMapper = attemptMapper;
         this.recordMapper = recordMapper;
+        this.shareMapper = shareMapper;
     }
 
     @Override
     public PageVO<PaperCardVO> page(Long userId, Long subjectId, Integer examYear, Integer examMonth,
                                     Integer setNo, Long pageNum, Long pageSize) {
-        SubjectGuards.requireVisible(subjectMapper, userId, subjectId);
+        SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, subjectId);
         PracticePages.PageParam page = PracticePages.of(pageNum, pageSize);
 
         long total = paperMapper.countForList(subjectId, examYear, examMonth, setNo, userId);

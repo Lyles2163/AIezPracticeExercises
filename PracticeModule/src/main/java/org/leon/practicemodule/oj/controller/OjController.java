@@ -52,14 +52,21 @@ public class OjController {
     }
 
     @GetMapping("/problems")
-    public Result<List<OjProblemItemVO>> problems(@RequestParam(defaultValue = "1") long page,
-                                                  @RequestParam(defaultValue = "20") long pageSize) {
-        return Result.success(ojService.listProblems(page, pageSize));
+    public Result<List<OjProblemItemVO>> problems(
+            @RequestHeader(value = "X-User-Name", required = false) String userName,
+            @RequestParam(defaultValue = "all") String scope,
+            @RequestParam(defaultValue = "1") long page,
+            @RequestParam(defaultValue = "100") long pageSize) {
+        Long userId = resolveOptionalUser(userName);
+        return Result.success(ojService.listProblems(userId, scope, page, pageSize));
     }
 
     @GetMapping("/problem/{id}")
-    public Result<OjProblemVO> problem(@PathVariable Long id) {
-        return Result.success(ojService.getProblem(id));
+    public Result<OjProblemVO> problem(
+            @RequestHeader(value = "X-User-Name", required = false) String userName,
+            @PathVariable Long id) {
+        Long userId = resolveOptionalUser(userName);
+        return Result.success(ojService.getProblem(userId, id));
     }
 
     @GetMapping("/problem/{id}/submissions")
@@ -68,5 +75,12 @@ public class OjController {
                                                       @RequestParam(defaultValue = "20") int limit) {
         Long userId = userIdentityService.resolveUserId(userName);
         return Result.success(ojService.listMySubmissions(userId, id, limit));
+    }
+
+    private Long resolveOptionalUser(String userName) {
+        if (userName == null || userName.isBlank()) {
+            return null;
+        }
+        return userIdentityService.resolveUserId(userName);
     }
 }

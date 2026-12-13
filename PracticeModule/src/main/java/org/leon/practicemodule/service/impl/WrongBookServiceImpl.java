@@ -16,6 +16,8 @@ import org.leon.practicemodule.service.PracticeMasker;
 import org.leon.practicemodule.service.PracticePages;
 import org.leon.practicemodule.service.SubjectGuards;
 import org.leon.practicemodule.service.WrongBookService;
+import org.leon.practicemodule.share.mapper.ResourceShareMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -35,15 +37,26 @@ public class WrongBookServiceImpl implements WrongBookService {
     private final QbQuestionMapper questionMapper;
     private final QbUserAnswerRecordMapper recordMapper;
     private final QbSubjectMapper subjectMapper;
+    private final ResourceShareMapper shareMapper;
 
     public WrongBookServiceImpl(QbUserWrongMapper wrongMapper,
                                 QbQuestionMapper questionMapper,
                                 QbUserAnswerRecordMapper recordMapper,
                                 QbSubjectMapper subjectMapper) {
+        this(wrongMapper, questionMapper, recordMapper, subjectMapper, null);
+    }
+
+    @Autowired
+    public WrongBookServiceImpl(QbUserWrongMapper wrongMapper,
+                                QbQuestionMapper questionMapper,
+                                QbUserAnswerRecordMapper recordMapper,
+                                QbSubjectMapper subjectMapper,
+                                ResourceShareMapper shareMapper) {
         this.wrongMapper = wrongMapper;
         this.questionMapper = questionMapper;
         this.recordMapper = recordMapper;
         this.subjectMapper = subjectMapper;
+        this.shareMapper = shareMapper;
     }
 
     @Override
@@ -52,7 +65,7 @@ public class WrongBookServiceImpl implements WrongBookService {
         if (status != null && status != 1 && status != 2) {
             throw new PracticeException(PracticeErrorCode.BAD_REQUEST, "掌握状态只能是 1未掌握 或 2已掌握");
         }
-        SubjectGuards.requireVisible(subjectMapper, userId, subjectId);
+        SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, subjectId);
 
         long total = wrongMapper.countWrong(userId, subjectId, status);
         if (total == 0 || param.offset() >= total) {

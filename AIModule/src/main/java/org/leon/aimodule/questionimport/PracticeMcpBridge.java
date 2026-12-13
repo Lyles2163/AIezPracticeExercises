@@ -34,6 +34,7 @@ public class PracticeMcpBridge {
 
     public static final String TOOL_LIST_SUBJECTS = "listPersonalSubjects";
     public static final String TOOL_IMPORT_QUESTIONS = "importPersonalQuestions";
+    public static final String TOOL_IMPORT_OJ_PROBLEMS = "importPersonalOjProblems";
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -114,6 +115,38 @@ public class PracticeMcpBridge {
             }
         }
         return importPersonalQuestionsViaHttp(userName, req);
+    }
+
+    public QuestionImportDtos.CommitOjResponse importPersonalOjProblems(
+            String userName, QuestionImportDtos.CommitOjRequest req) {
+        Optional<FunctionCallback> mcpTool = findMcpTool(TOOL_IMPORT_OJ_PROBLEMS);
+        if (mcpTool.isPresent()) {
+            FunctionCallback tool = mcpTool.get();
+            try {
+                Map<String, Object> args = new LinkedHashMap<>();
+                args.put("userName", userName);
+                args.put("sourceFileName", req.getSourceFileName() == null ? "" : req.getSourceFileName());
+                args.put("problemsJson", MAPPER.writeValueAsString(req.getProblems()));
+
+                String raw = tool.call(MAPPER.writeValueAsString(args));
+                JsonNode root = unwrapMcpPayload(raw);
+                if (!root.path("ok").asBoolean(false)) {
+                    throw new QuestionImportException(root.path("error").asText("通过 MCP 写入个人编程题失败"));
+                }
+                JsonNode resultNode = root.path("result");
+                QuestionImportDtos.CommitOjResponse resp =
+                        MAPPER.convertValue(resultNode, QuestionImportDtos.CommitOjResponse.class);
+                resp.setVia("mcp");
+                resp.setMcpToolName(tool.getName());
+                return resp;
+            } catch (QuestionImportException e) {
+                throw e;
+            } catch (Exception e) {
+                log.warn("[practice-mcp-bridge] MCP 工具 {} 调用失败，降级到 HTTP 接口: {}",
+                        tool.getName(), e.getMessage());
+            }
+        }
+        return importPersonalOjProblemsViaHttp(userName, req);
     }
 
     Optional<FunctionCallback> findMcpTool(String shortName) {
@@ -222,6 +255,32 @@ public class PracticeMcpBridge {
             throw e;
         } catch (Exception e) {
             throw new QuestionImportException("写入个人题库失败，请确认 PracticeModule 服务运行正常", e);
+        }
+    }
+
+    private QuestionImportDtos.CommitOjResponse importPersonalOjProblemsViaHttp(
+            String userName, QuestionImportDtos.CommitOjRequest req) {
+        try {
+            String body = webClient.post()
+                    .uri("/practice/my/oj/problems/batch")
+                    .header("X-Internal-Token", internalToken)
+                    .header("X-User-Name", userName)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .bodyValue(req)
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block(Duration.ofSeconds(30));
+            JsonNode envelope = parsePracticeResult(body, "批量写入个人编程题失败");
+            QuestionImportDtos.CommitOjResponse resp =
+                    MAPPER.convertValue(envelope.path("data"), QuestionImportDtos.CommitOjResponse.class);
+            resp.setVia("http-fallback");
+            resp.setMcpToolName(null);
+            return resp;
+        } catch (QuestionImportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new QuestionImportException("写入个人编程题失败，请确认 PracticeModule 服务运行正常", e);
         }
     }
 
