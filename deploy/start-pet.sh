@@ -173,13 +173,20 @@ chmod 644 "${TMP_INC}"
 mv -f "${TMP_INC}" "${PET_TOKEN_INC}"
 echo "[OK]   已写入桌宠令牌至 ${PET_TOKEN_INC}"
 
+NGINX_BIN=""
 if command -v nginx >/dev/null 2>&1; then
-  if nginx -t >/dev/null 2>&1 && nginx -s reload >/dev/null 2>&1; then
-    echo "[OK]   Nginx 已重载，/pet/ 代理已生效"
-  elif command -v sudo >/dev/null 2>&1 && sudo -n nginx -t >/dev/null 2>&1 && sudo -n nginx -s reload >/dev/null 2>&1; then
-    echo "[OK]   Nginx 已通过 sudo 重载，/pet/ 代理已生效"
+  NGINX_BIN="$(command -v nginx)"
+elif [[ -x "/www/server/nginx/sbin/nginx" ]]; then
+  NGINX_BIN="/www/server/nginx/sbin/nginx"
+fi
+
+if [[ -n "${NGINX_BIN}" ]]; then
+  if "${NGINX_BIN}" -t >/dev/null 2>&1 && "${NGINX_BIN}" -s reload >/dev/null 2>&1; then
+    echo "[OK]   Nginx (${NGINX_BIN}) 已重载，/pet/ 代理已生效"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n "${NGINX_BIN}" -t >/dev/null 2>&1 && sudo -n "${NGINX_BIN}" -s reload >/dev/null 2>&1; then
+    echo "[OK]   Nginx (${NGINX_BIN}) 已通过 sudo 重载，/pet/ 代理已生效"
   else
-    echo "[WARN] 无法自动重载 Nginx（权限不足或尚未配置站点），请手动执行：sudo nginx -t && sudo systemctl reload nginx"
+    echo "[WARN] 无法自动重载 Nginx（权限不足或尚未配置站点），请手动执行：sudo ${NGINX_BIN} -t && sudo ${NGINX_BIN} -s reload"
   fi
 fi
 

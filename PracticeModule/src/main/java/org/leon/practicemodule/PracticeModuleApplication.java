@@ -12,7 +12,8 @@ import org.springframework.context.annotation.ComponentScan;
         "org.leon.practicemodule.oj.mapper",
         "org.leon.practicemodule.manage.mapper",
         "org.leon.practicemodule.community.mapper",
-        "org.leon.practicemodule.graph.mapper"
+        "org.leon.practicemodule.graph.mapper",
+        "org.leon.practicemodule.share.mapper"
 })
 public class PracticeModuleApplication {
 
