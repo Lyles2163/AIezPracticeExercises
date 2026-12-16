@@ -97,8 +97,9 @@ public class SubjectServiceImpl implements SubjectService {
 
         Map<Long, QbResourceShare> finalShares = shareBySubject;
         Map<Long, CommunityVOs.UserBriefVO> finalAuthors = authorBriefs;
+        boolean isAdmin = userHelper != null && userHelper.isSystemAdmin(userId);
         return subjects.stream()
-                .map(s -> toVo(userId, s, statBySubject.get(s.getId()),
+                .map(s -> toVo(userId, isAdmin, s, statBySubject.get(s.getId()),
                         countBySubject.getOrDefault(s.getId(), 0L),
                         finalShares.get(s.getId()),
                         finalAuthors))
@@ -106,6 +107,7 @@ public class SubjectServiceImpl implements SubjectService {
     }
 
     private SubjectItemVO toVo(Long userId,
+                               boolean isAdmin,
                                QbSubject subject,
                                QbUserSubjectStat stat,
                                long questionCount,
@@ -127,6 +129,7 @@ public class SubjectServiceImpl implements SubjectService {
         // 对非作者而言，审核通过的他人共享科目归入公共/共享视图（personal=false, shared=true）
         vo.setPersonal(ownedByMe);
         vo.setShared(!builtinPublic && approvedShare);
+        vo.setCanDelete(ownedByMe || isAdmin);
         if (builtinPublic) {
             vo.setShareStatus(null);
             vo.setAuthorName(null);

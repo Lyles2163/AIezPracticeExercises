@@ -16,6 +16,7 @@ public class UserMeVO {
     private String roleId;
     private Integer status;
     private String phone;
+    private String email;
     private Long createdAt;
     private Long lastLoginAt;
     private String lastLoginIp;

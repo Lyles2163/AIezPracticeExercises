@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.leon.loggingmodule.annotation.LogBiz;
 import org.leon.usermodule.annotation.LogOperation;
 import org.leon.usermodule.pojo.Result;
+import org.leon.usermodule.pojo.UserEmailBindReq;
 import org.leon.usermodule.pojo.Users;
 import org.leon.usermodule.pojo.UserProfileUpdateReq;
 import org.leon.usermodule.pojo.vo.UserMeVO;
@@ -53,6 +54,20 @@ public class UserController {
                                 @RequestBody UserProfileUpdateReq req) {
         try {
             UserMeVO updated = usersService.updateProfile(userId, userName, req);
+            return Result.success(updated);
+        } catch (IllegalArgumentException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 当前登录用户绑定/更换邮箱（需先调用 /auth/email/send-code 获取 6 位邮箱验证码） */
+    @LogBiz(value = "绑定用户邮箱", type = "USER_EMAIL_BIND")
+    @PostMapping("/email/bind")
+    public Result bindEmail(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                            @RequestHeader(value = "X-User-Name", required = false) String userName,
+                            @RequestBody(required = false) UserEmailBindReq req) {
+        try {
+            UserMeVO updated = usersService.bindEmail(userId, userName, req);
             return Result.success(updated);
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());

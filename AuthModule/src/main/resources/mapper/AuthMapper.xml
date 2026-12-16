@@ -6,14 +6,22 @@
 
 
     <resultMap id="UserResultMap" type="org.leon.authmodule.pojo.Users">
-        <id property="id" column="id" /> <!-- 如果有 id 字段的话 -->
+        <id property="id" column="id" />
         <result property="username" column="username" />
         <result property="password_hash" column="password_hash" />
+        <result property="phone" column="phone" />
+        <result property="email" column="email" />
     </resultMap>
 
     <insert id="register">
-        INSERT INTO users_dev (username, password_hash, phone)
-        VALUES (#{username}, #{encodedPassword}, #{phone})
+        INSERT INTO users_dev (username, password_hash, phone, email)
+        VALUES (#{username}, #{encodedPassword}, #{phone}, #{email})
+    </insert>
+
+    <!-- 第三方 OAuth 首次登录自动建号：只填必填列，id 回填到 Users.id -->
+    <insert id="insertOAuthUser" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO users_dev (username, password_hash)
+        VALUES (#{username}, #{password_hash})
     </insert>
 
     <!-- ⭐ 补全 SQL 并引用 resultMap -->
@@ -21,7 +29,11 @@
         SELECT * FROM users_dev WHERE username = #{username}
     </select>
     <select id="selectByUserId" resultType="org.leon.authmodule.pojo.Users">
-        select *from  users_dev where id= #{userId}
+        select * from users_dev where id = #{userId}
+    </select>
+
+    <select id="countByEmail" resultType="long">
+        SELECT COUNT(*) FROM users_dev WHERE email = #{email}
     </select>
 
     <update id="updateLastLogin">
@@ -30,5 +42,9 @@
             last_login_at = NOW()
         WHERE id = #{userId}
     </update>
+
+    <select id="countUsers" resultType="long">
+        SELECT COUNT(*) FROM users_dev
+    </select>
 
 </mapper>

@@ -7,8 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.leon.authmodule.pojo.LoginRequest;
 import org.leon.authmodule.pojo.RegisterRequest;
 import org.leon.authmodule.pojo.Result;
+import org.leon.authmodule.pojo.SendEmailCodeRequest;
 import org.leon.authmodule.service.AuthService;
 import org.leon.authmodule.service.CaptchaService;
+import org.leon.authmodule.service.EmailCodeService;
+import org.leon.authmodule.service.RegisteredUserCountService;
 import org.leon.authmodule.util.IpUtil;
 import org.leon.commonjwt.config.JwtConfig;
 import org.leon.commonjwt.utils.JwtUtil;
@@ -37,12 +40,26 @@ public class AuthController {
     @Autowired
     private CaptchaService captchaService;
 
+    @Autowired
+    private EmailCodeService emailCodeService;
+
+    @Autowired
+    private RegisteredUserCountService registeredUserCountService;
+
     /**
      * 取一张图形验证码。答案只存 Redis，响应里不含明文。
      */
     @GetMapping("/captcha")
     public Result captcha() {
         return Result.success(captchaService.generate());
+    }
+
+    /**
+     * 查询累计注册用户总数（Redis 缓存 + 数据库兜底，供首页 CountUp 展示）。
+     */
+    @GetMapping("/user-count")
+    public Result userCount() {
+        return Result.success(Map.of("count", registeredUserCountService.getRegisteredUserCount()));
     }
 
     @Resource
@@ -136,16 +153,18 @@ public class AuthController {
     }
 
 
+    @LogBiz(value = "发送注册邮箱验证码", type = "AUTH_EMAIL_CODE")
+    @PostMapping(value = "/email/send-code", produces = "application/json")
+    public Result sendEmailCode(@RequestBody(required = false) SendEmailCodeRequest request,
+                                HttpServletRequest servletRequest) {
+        String email = request == null ? null : request.getEmail();
+        return emailCodeService.sendRegisterCode(email, IpUtil.getClientIp(servletRequest));
+    }
+
     @LogBiz(value = "用户注册", type = "AUTH_REGISTER")
     @PostMapping("/register")
     public Result register(@RequestBody RegisterRequest request) {
-//         ========== 1. 验证码校验（TODO: 对接 Redis 中的验证码） ==========
-        // if (!captchaService.verify(request.getCaptchaKey(), request.getCaptchaCode())) {
-        //     return ResponseEntity.badRequest().body(Map.of("code", 400, "message", "验证码错误"))
-
-        // ========== 3. 调用 Service 层保存用户（TODO） ==========
-       return AuthService.register(request);
-
+        return AuthService.register(request);
     }
 
 

@@ -33,6 +33,9 @@ spring:
     import:
       - optional:nacos:AuthModuleServer.yaml
       - nacos:common-jwt.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      # 本地密钥文件（已 gitignore，不进 jar）：同时兼容仓库根目录与模块目录启动
+      - optional:file:./config/local.properties
+      - optional:file:../config/local.properties
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
@@ -48,6 +51,23 @@ spring:
       simple:
         auto-startup: ${RABBITMQ_AUTO_STARTUP:true}
         prefetch: 1 # 预取值，即一次只处理一个消息
+  mail:
+    # 163 邮箱 SMTP（465 SSL）；账号与授权码通过环境变量或 Nacos 注入，严禁明文入库
+    host: ${MAIL_HOST:smtp.163.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_163_USERNAME:}
+    password: ${MAIL_163_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            protocols: TLSv1.2 TLSv1.3
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
 
 mybatis-plus:
   mapper-locations: classpath*:mapper/**/*.xml
@@ -57,6 +77,15 @@ mybatis-plus:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
 auth:
+  mail:
+    # 本地未配置 163 授权码时可设 MAIL_MOCK=true，验证码打印到服务端日志而不外发邮件
+    mock: ${MAIL_MOCK:false}
+    from-name: ${MAIL_FROM_NAME:EZ-Up}
+    code-ttl-seconds: 300
+    cooldown-seconds: 60
+    daily-limit-per-email: 10
+    hourly-limit-per-ip: 20
+    max-verify-failures: 5
   sms:
     # 验证码有效期；队列 TTL 是创建参数，改这个值必须同时改 auth.sms.queue-suffix，
     # 否则 Broker 上同名旧队列参数不一致会报 PRECONDITION_FAILED。
@@ -65,3 +94,30 @@ auth:
   internal:
     # UserModule 调 /auth/internal/** 时携带的共享令牌，两端必须一致
     token: ${AUTH_INTERNAL_TOKEN:dev-internal-token}
+  oauth:
+    # 全局 mock 开关（生产必须为 false）；也可通过各平台 mock 项单独开启本地联调
+    mock: ${OAUTH_MOCK:false}
+    # 防 CSRF state 在 Redis 中的有效期（秒）
+    state-ttl-seconds: 300
+    github:
+      client-id: ${OAUTH_GITHUB_CLIENT_ID:}
+      client-secret: ${OAUTH_GITHUB_CLIENT_SECRET:}
+      redirect-uri: ${OAUTH_GITHUB_REDIRECT_URI:http://localhost:5173/oauth/callback/github}
+      mock: ${OAUTH_GITHUB_MOCK:false}
+    qq:
+      client-id: ${OAUTH_QQ_APP_ID:}
+      client-secret: ${OAUTH_QQ_APP_KEY:}
+      redirect-uri: ${OAUTH_QQ_REDIRECT_URI:http://localhost:5173/oauth/callback/qq}
+      mock: ${OAUTH_QQ_MOCK:false}
+    google:
+      client-id: ${OAUTH_GOOGLE_CLIENT_ID:}
+      client-secret: ${OAUTH_GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${OAUTH_GOOGLE_REDIRECT_URI:http://localhost:5173/oauth/callback/google}
+      mock: ${OAUTH_GOOGLE_MOCK:false}
+    alipay:
+      client-id: ${OAUTH_ALIPAY_APP_ID:}
+      # 支付宝 RSA2 应用私钥（PKCS#8 格式，Base64 单行或 PEM 均可）
+      client-secret: ${OAUTH_ALIPAY_PRIVATE_KEY:}
+      redirect-uri: ${OAUTH_ALIPAY_REDIRECT_URI:http://localhost:5173/oauth/callback/alipay}
+      sandbox: ${OAUTH_ALIPAY_SANDBOX:false}
+      mock: ${OAUTH_ALIPAY_MOCK:false}

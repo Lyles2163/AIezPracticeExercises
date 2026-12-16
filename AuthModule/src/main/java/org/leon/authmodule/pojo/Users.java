@@ -72,6 +72,12 @@ public class Users implements Serializable {
     @TableField(value = "phone")
     private String phone;
 
+    /**
+     * 绑定邮箱，注册时经邮箱验证码校验后写入（统一小写存储）
+     */
+    @TableField(value = "email")
+    private String email;
+
     @TableField(exist = false)
     private static final long serialVersionUID = 1L;
 
@@ -95,7 +101,8 @@ public class Users implements Serializable {
             && (this.getUpdated_at() == null ? other.getUpdated_at() == null : this.getUpdated_at().equals(other.getUpdated_at()))
             && (this.getLast_login_at() == null ? other.getLast_login_at() == null : this.getLast_login_at().equals(other.getLast_login_at()))
             && (this.getLast_login_ip() == null ? other.getLast_login_ip() == null : this.getLast_login_ip().equals(other.getLast_login_ip()))
-            && (this.getPhone() == null ? other.getPhone() == null : this.getPhone().equals(other.getPhone()));
+            && (this.getPhone() == null ? other.getPhone() == null : this.getPhone().equals(other.getPhone()))
+            && (this.getEmail() == null ? other.getEmail() == null : this.getEmail().equals(other.getEmail()));
     }
 
     @Override
@@ -111,6 +118,7 @@ public class Users implements Serializable {
         result = prime * result + ((getLast_login_at() == null) ? 0 : getLast_login_at().hashCode());
         result = prime * result + ((getLast_login_ip() == null) ? 0 : getLast_login_ip().hashCode());
         result = prime * result + ((getPhone() == null) ? 0 : getPhone().hashCode());
+        result = prime * result + ((getEmail() == null) ? 0 : getEmail().hashCode());
         return result;
     }
 
@@ -129,6 +137,7 @@ public class Users implements Serializable {
         sb.append(", last_login_at=").append(last_login_at);
         sb.append(", last_login_ip=").append(last_login_ip);
         sb.append(", phone=").append(phone);
+        sb.append(", email=").append(email);
         sb.append(", serialVersionUID=").append(serialVersionUID);
         sb.append("]");
         return sb.toString();

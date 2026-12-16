@@ -15,10 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JudgeLanguageTest {
 
     @Test
-    @DisplayName("空语言按 Python 3 处理，支持 python3/python 与 c 大小写不敏感")
+    @DisplayName("空语言按 C 语言处理，支持 c/c11 与 python3/python 大小写不敏感")
     void ofNormalizes() {
-        assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.of(null));
-        assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.of("  "));
+        assertEquals(JudgeLanguage.C, JudgeLanguage.of(null));
+        assertEquals(JudgeLanguage.C, JudgeLanguage.of("  "));
         assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.of("Python3"));
         assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.of("python"));
         assertEquals(JudgeLanguage.C, JudgeLanguage.of("c"));
@@ -47,25 +47,26 @@ class JudgeLanguageTest {
     }
 
     @Test
-    @DisplayName("默认仅开放 Python 3 演示时，其他语言统一返回内存吃紧提示")
-    void requireAllowedPythonOnlyReturnsMemoryTightMessage() {
-        Set<JudgeLanguage> pythonOnly = JudgeLanguage.parseAllowed("python3");
-        assertEquals(Set.of(JudgeLanguage.PYTHON), pythonOnly);
-        assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.requireAllowed(null, pythonOnly));
-        assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.requireAllowed("python3", pythonOnly));
-        assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.requireAllowed("python", pythonOnly));
+    @DisplayName("默认仅开放 C 语言演示时，Python 及其他语言统一返回内存吃紧提示")
+    void requireAllowedCOnlyReturnsMemoryTightMessage() {
+        Set<JudgeLanguage> cOnly = JudgeLanguage.parseAllowed("c");
+        assertEquals(Set.of(JudgeLanguage.C), cOnly);
+        assertEquals(JudgeLanguage.C, JudgeLanguage.requireAllowed(null, cOnly));
+        assertEquals(JudgeLanguage.C, JudgeLanguage.requireAllowed("c", cOnly));
+        assertEquals(JudgeLanguage.C, JudgeLanguage.requireAllowed("C", cOnly));
+        assertEquals(JudgeLanguage.C, JudgeLanguage.requireAllowed("c11", cOnly));
 
-        for (String other : new String[]{"c", "C", "java", "cpp", "c++", "javascript", "go"}) {
+        for (String other : new String[]{"python", "python3", "py", "java", "cpp", "c++", "javascript", "go"}) {
             IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                    () -> JudgeLanguage.requireAllowed(other, pythonOnly));
-            assertEquals(JudgeLanguage.PYTHON_ONLY_MESSAGE, ex.getMessage());
+                    () -> JudgeLanguage.requireAllowed(other, cOnly));
+            assertEquals(JudgeLanguage.C_ONLY_MESSAGE, ex.getMessage());
         }
     }
 
     @Test
-    @DisplayName("显式放开 python3,c 时，C 语言可正常通过白名单")
-    void requireAllowedSupportsEnablingC() {
-        Set<JudgeLanguage> allowed = JudgeLanguage.parseAllowed("python3,c");
+    @DisplayName("显式放开 c,python3 时，两种语言均可正常通过白名单")
+    void requireAllowedSupportsEnablingBoth() {
+        Set<JudgeLanguage> allowed = JudgeLanguage.parseAllowed("c,python3");
         assertEquals(JudgeLanguage.C, JudgeLanguage.requireAllowed("c", allowed));
         assertEquals(JudgeLanguage.PYTHON, JudgeLanguage.requireAllowed("python3", allowed));
     }

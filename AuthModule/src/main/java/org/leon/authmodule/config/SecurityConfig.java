@@ -34,7 +34,8 @@ public class SecurityConfig {
 // 3. 配置路由权限（⚠️ 确保这里的大小写与 Controller 中的 @RequestMapping 完全一致！）
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/auth/login", "/auth/register", "/auth/logout",
-                            "/auth/captcha", "/auth/sms/send").permitAll(); // 统一用小写
+                            "/auth/captcha", "/auth/sms/send", "/auth/email/send-code", "/auth/user-count",
+                            "/auth/oauth/**").permitAll(); // 统一用小写
                     // 仅非生产环境放行教学演示接口，prod 下彻底封禁
                     if (!isProd) {
                         auth.requestMatchers("/auth/demo/**").permitAll();

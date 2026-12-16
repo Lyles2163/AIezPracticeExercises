@@ -57,6 +57,12 @@ public class Users implements Serializable {
     @TableField(value = "last_login_ip")
     private String last_login_ip;
 
+    /**
+     * 绑定邮箱
+     */
+    @TableField(value = "email")
+    private String email;
+
     @TableField(exist = false)
     private static final long serialVersionUID = 1L;
 

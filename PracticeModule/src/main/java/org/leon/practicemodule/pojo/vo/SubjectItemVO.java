@@ -20,6 +20,8 @@ public class SubjectItemVO {
     private String authorName;
     /** 共享状态：PRIVATE / PENDING / APPROVED / REJECTED（内置公共题库为 null） */
     private String shareStatus;
+    /** 当前登录用户是否有权删除该题库（题库作者本人或系统管理员） */
+    private boolean canDelete;
     private long questionCount;
     private long myTotal;
     private long myCorrect;

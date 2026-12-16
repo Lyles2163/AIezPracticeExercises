@@ -4,6 +4,7 @@ set -euo pipefail
 # ezPracticeExercises 生产轻量启动脚本（5 个核心服务，不启动独立的 LoggingModule 8104）
 # 使用前提：
 #   1. 已用 Java 21 打包（mvn clean package -DskipTests）并将 5 个 jar 放到 JAR_DIR（默认 ../jars 或各模块 target）
+#      优先加载 <Module>.jar，并向后兼容旧版 <Module>-0.0.1-SNAPSHOT.jar
 #   2. 已启动 Nacos / MySQL / Redis（docker compose --profile core up -d）
 #   3. 已配置 deploy/.env
 
@@ -38,7 +39,11 @@ COMMON_JVM_OPTS=(
 
 find_jar() {
   local module="$1"
-  if [[ -n "${JAR_DIR:-}" && -f "${JAR_DIR}/${module}-0.0.1-SNAPSHOT.jar" ]]; then
+  if [[ -n "${JAR_DIR:-}" && -f "${JAR_DIR}/${module}.jar" ]]; then
+    echo "${JAR_DIR}/${module}.jar"
+  elif [[ -f "${ROOT_DIR}/${module}/target/${module}.jar" ]]; then
+    echo "${ROOT_DIR}/${module}/target/${module}.jar"
+  elif [[ -n "${JAR_DIR:-}" && -f "${JAR_DIR}/${module}-0.0.1-SNAPSHOT.jar" ]]; then
     echo "${JAR_DIR}/${module}-0.0.1-SNAPSHOT.jar"
   elif [[ -f "${ROOT_DIR}/${module}/target/${module}-0.0.1-SNAPSHOT.jar" ]]; then
     echo "${ROOT_DIR}/${module}/target/${module}-0.0.1-SNAPSHOT.jar"

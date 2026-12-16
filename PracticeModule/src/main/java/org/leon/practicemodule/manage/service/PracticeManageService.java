@@ -21,6 +21,7 @@ import org.leon.practicemodule.mapper.QbQuestionMapper;
 import org.leon.practicemodule.mapper.QbQuestionOptionMapper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
 import org.leon.practicemodule.mapper.StatCountRow;
+import org.leon.practicemodule.mapper.SubjectCleanupMapper;
 import org.leon.practicemodule.pojo.QbPaper;
 import org.leon.practicemodule.pojo.QbQuestion;
 import org.leon.practicemodule.pojo.QbQuestionOption;
@@ -89,6 +90,12 @@ public class PracticeManageService {
     private final PaperPackager paperPackager;
     private final QuestionPayloadValidator payloadValidator;
     private final ShareReviewService shareReviewService;
+    private SubjectCleanupMapper subjectCleanupMapper;
+
+    @Autowired(required = false)
+    public void setSubjectCleanupMapper(SubjectCleanupMapper subjectCleanupMapper) {
+        this.subjectCleanupMapper = subjectCleanupMapper;
+    }
 
     public PracticeManageService(QbSubjectMapper subjectMapper,
                                  QbQuestionMapper questionMapper,
@@ -242,6 +249,13 @@ public class PracticeManageService {
             batchItemMapper.deleteByQuestionIds(qIds);
             manageMapper.deleteOptionsByQuestionIds(qIds);
             manageMapper.deleteQuestionsByIds(qIds);
+        }
+        if (subjectCleanupMapper != null) {
+            subjectCleanupMapper.deleteAnswerRecordsBySubject(subjectId);
+            subjectCleanupMapper.deleteWrongsBySubject(subjectId);
+            subjectCleanupMapper.deleteFavoritesBySubject(subjectId);
+            subjectCleanupMapper.deleteSubjectStatsBySubject(subjectId);
+            subjectCleanupMapper.deleteExamAttemptsBySubject(subjectId);
         }
         subjectMapper.deleteById(subjectId);
         if (shareReviewService != null) {

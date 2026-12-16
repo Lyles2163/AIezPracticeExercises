@@ -25,7 +25,7 @@ class UserProfileControllerTest {
     @Test
     @DisplayName("优先通过网关注入的 X-User-Id 返回当前用户档案")
     void returnsProfileByUserId() {
-        UserMeVO vo = new UserMeVO(10L, "test918", "USER", 1, "13631155285",
+        UserMeVO vo = new UserMeVO(10L, "test918", "USER", 1, "13631155285", "test918@163.com",
                 1700000000000L, 1730000000000L, "127.0.0.1",
                 "Lyles", "保持热爱", "广东东软学院", "软件工程", "/user/avatar/10_abc.png");
         when(usersService.getProfile(10L, "test918")).thenReturn(vo);
@@ -54,7 +54,7 @@ class UserProfileControllerTest {
         UserProfileUpdateReq req = new UserProfileUpdateReq();
         req.setNickname("小莱");
         req.setBio("冲刺秋招");
-        UserMeVO updated = new UserMeVO(10L, "test918", "USER", 1, "13631155285",
+        UserMeVO updated = new UserMeVO(10L, "test918", "USER", 1, "13631155285", "test918@163.com",
                 1700000000000L, 1730000000000L, "127.0.0.1",
                 "小莱", "冲刺秋招", null, null, null);
         when(usersService.updateProfile(10L, "test918", req)).thenReturn(updated);

@@ -36,14 +36,14 @@ public class DockerSandbox implements CodeSandbox {
     private final Set<JudgeLanguage> allowedLanguages;
 
     public DockerSandbox(int compileMemoryMb, int compileTimeoutMs, int maxOutputBytes) {
-        this(compileMemoryMb, compileTimeoutMs, maxOutputBytes, "python3");
+        this(compileMemoryMb, compileTimeoutMs, maxOutputBytes, "c");
     }
 
     @Autowired
     public DockerSandbox(@Value("${oj.sandbox.compile-memory-mb:512}") int compileMemoryMb,
                          @Value("${oj.sandbox.compile-timeout-ms:30000}") int compileTimeoutMs,
                          @Value("${oj.sandbox.max-output-bytes:1048576}") int maxOutputBytes,
-                         @Value("${oj.sandbox.allowed-languages:python3}") String allowedLanguages) {
+                         @Value("${oj.sandbox.allowed-languages:c}") String allowedLanguages) {
         this.compileMemoryMb = compileMemoryMb;
         this.compileTimeoutMs = compileTimeoutMs;
         this.maxOutputBytes = maxOutputBytes;

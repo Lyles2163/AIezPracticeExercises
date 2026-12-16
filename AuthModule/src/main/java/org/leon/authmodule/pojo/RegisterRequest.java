@@ -3,7 +3,7 @@ package org.leon.authmodule.pojo;
 import lombok.Data;
 
 /**
- * 注册请求：手机验证码取代原先形同虚设的 captchaCode 字段。
+ * 注册请求：邮箱 + 163 SMTP 6 位邮箱验证码校验注册（保留 phone / smsCode 以兼容历史字段）。
  */
 @Data
 public class RegisterRequest {
@@ -11,6 +11,10 @@ public class RegisterRequest {
     private String username;
 
     private String password;
+
+    private String email;
+
+    private String emailCode;
 
     private String phone;
 

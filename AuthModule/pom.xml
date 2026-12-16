@@ -70,6 +70,12 @@
             <version>5.8.25</version>
         </dependency>
 
+        <!-- 163 邮箱 SMTP 发信（注册验证码） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
         <!-- RabbitMQ：手机验证码异步投递与延迟过期 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -127,6 +133,7 @@
     </dependencies>
 
     <build>
+        <finalName>${project.artifactId}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

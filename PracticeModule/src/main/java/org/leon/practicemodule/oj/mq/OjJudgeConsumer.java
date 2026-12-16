@@ -38,7 +38,7 @@ public class OjJudgeConsumer {
                            OjProblemMapper problemMapper,
                            OjTestcaseMapper testcaseMapper,
                            OjJudger judger) {
-        this(submissionMapper, problemMapper, testcaseMapper, judger, "python3");
+        this(submissionMapper, problemMapper, testcaseMapper, judger, "c");
     }
 
     @Autowired
@@ -46,7 +46,7 @@ public class OjJudgeConsumer {
                            OjProblemMapper problemMapper,
                            OjTestcaseMapper testcaseMapper,
                            OjJudger judger,
-                           @Value("${oj.sandbox.allowed-languages:python3}") String allowedLanguages) {
+                           @Value("${oj.sandbox.allowed-languages:c}") String allowedLanguages) {
         this.submissionMapper = submissionMapper;
         this.problemMapper = problemMapper;
         this.testcaseMapper = testcaseMapper;

@@ -13,6 +13,8 @@ import org.leon.authmodule.pojo.mq.LoginSuccessEvent;
 import org.leon.authmodule.service.AuthRedisService;
 import org.leon.authmodule.service.AuthService;
 import org.leon.authmodule.service.CaptchaService;
+import org.leon.authmodule.service.EmailCodeService;
+import org.leon.authmodule.service.RegisteredUserCountService;
 import org.leon.authmodule.util.TokenFingerprint;
 import org.leon.commonjwt.utils.JwtUtil;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,11 +26,17 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
 public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
         implements AuthService {
+
+    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_]{4,20}$");
+    private static final Pattern EMAIL_CODE_PATTERN = Pattern.compile("^\\d{6}$");
+    private static final int PASSWORD_MIN = 8;
+    private static final int PASSWORD_MAX = 64;
 
     @Autowired
     private AuthMapper AuthMapper;
@@ -43,7 +51,13 @@ public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
     private CaptchaService captchaService;
 
     @Autowired
+    private EmailCodeService emailCodeService;
+
+    @Autowired
     private LoginEventPublisher loginEventPublisher;
+
+    @Autowired(required = false)
+    private RegisteredUserCountService registeredUserCountService;
 
     /** 直接读配置，避免依赖 JwtConfig 的具体 API */
     @Value("${leon.jwt.expiration:7200000}")
@@ -57,19 +71,75 @@ public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
 
     @Override
     public Result register(RegisterRequest request) {
-        String encodedPassword = passwordEncoder.encode(request.getPassword());
+        if (request == null) {
+            return Result.error("请填写注册信息");
+        }
+
+        String username = request.getUsername() == null ? "" : request.getUsername().trim();
+        String password = request.getPassword();
+        if (!USERNAME_PATTERN.matcher(username).matches()) {
+            return Result.error("用户名需为 4-20 位字母、数字或下划线");
+        }
+        if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
+            return Result.error("密码长度需为 8-64 位");
+        }
+
+        String email = emailCodeService.normalizeEmail(request.getEmail());
+        if (!emailCodeService.isValidEmail(email)) {
+            return Result.error("请输入有效的邮箱地址");
+        }
+
+        String emailCode = request.getEmailCode() == null ? "" : request.getEmailCode().trim();
+        if (!EMAIL_CODE_PATTERN.matcher(emailCode).matches()) {
+            return Result.error("请输入 6 位数字邮箱验证码");
+        }
+
+        EmailCodeService.VerifyResult verifyResult = emailCodeService.verifyCode(email, emailCode);
+        if (verifyResult == EmailCodeService.VerifyResult.TOO_MANY_ATTEMPTS) {
+            return Result.error("邮箱验证码错误次数过多，请重新获取");
+        }
+        if (verifyResult != EmailCodeService.VerifyResult.OK) {
+            return Result.error("邮箱验证码错误或已过期");
+        }
+
+        // 先验重再消费验证码：避免用户因重名修改用户名时，还要重新等待发一封邮件
+        if (AuthMapper.selectByUsername(username) != null) {
+            log.info("[注册] 用户名冲突 username={}", username);
+            return Result.error("用户名已存在");
+        }
+        if (AuthMapper.countByEmail(email) > 0) {
+            log.info("[注册] 邮箱冲突 username={} email={}", username, email);
+            return Result.error("该邮箱已注册");
+        }
+
+        if (!emailCodeService.consumeCode(email, emailCode)) {
+            return Result.error("邮箱验证码错误或已过期");
+        }
+
+        String encodedPassword = passwordEncoder.encode(password);
+        String phone = request.getPhone() == null || request.getPhone().isBlank() ? null : request.getPhone().trim();
         try {
-            AuthMapper.register(request.getUsername(), encodedPassword, request.getPhone());
+            AuthMapper.register(username, encodedPassword, phone, email);
         } catch (DuplicateKeyException e) {
-            // users_dev 上有两个唯一索引（Task 6 Step 1 实测：uk_users_username、uk_users_dev_phone），
-            // 只按"手机号已注册"回话会把重名用户误报成手机号问题。
+            // users_dev 上有三个唯一索引：uk_users_username、uk_users_dev_email、uk_users_dev_phone
             String violated = e.getMostSpecificCause().getMessage();
             if (violated != null && violated.contains("uk_users_username")) {
-                log.info("[注册] 用户名冲突 username={}", request.getUsername());
+                log.info("[注册] 用户名冲突 username={}", username);
                 return Result.error("用户名已存在");
             }
-            log.info("[注册] 手机号冲突 username={} phone={}", request.getUsername(), request.getPhone());
-            return Result.error("该手机号已注册");
+            if (violated != null && violated.contains("uk_users_dev_email")) {
+                log.info("[注册] 邮箱冲突 username={} email={}", username, email);
+                return Result.error("该邮箱已注册");
+            }
+            if (violated != null && violated.contains("uk_users_dev_phone")) {
+                log.info("[注册] 手机号冲突 username={} phone={}", username, phone);
+                return Result.error("该手机号已注册");
+            }
+            log.info("[注册] 唯一键冲突 username={}", username);
+            return Result.error("账号信息已存在，请更换用户名或邮箱");
+        }
+        if (registeredUserCountService != null) {
+            registeredUserCountService.evictCache();
         }
         return Result.success("注册成功");
     }
@@ -92,6 +162,11 @@ public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
             return Result.error("密码错误");
         }
 
+        return Result.success(issueLogin(users, clientIp));
+    }
+
+    @Override
+    public Map<String, Object> issueLogin(Users users, String clientIp) {
         // 1. 记录本次登录信息，失败则不签发 token，避免出现"已登录但无记录"
         AuthMapper.updateLastLogin(users.getId(), clientIp);
 
@@ -118,7 +193,7 @@ public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
         Claims claims = jwtUtil.getClaimsFromToken(token);
         data.put("iat", claims.getIssuedAt());
         data.put("exp", claims.getExpiration());
-        return Result.success(data);
+        return data;
     }
 
     @Override

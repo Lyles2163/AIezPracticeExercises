@@ -1,5 +1,6 @@
 package org.leon.usermodule.service;
 
+import org.leon.usermodule.pojo.UserEmailBindReq;
 import org.leon.usermodule.pojo.Users;
 import org.leon.usermodule.pojo.UserProfileUpdateReq;
 import org.leon.usermodule.pojo.vo.UserMeVO;
@@ -24,6 +25,8 @@ public interface UsersService extends IService<Users> {
     UserMeVO getProfile(Long userId, String username);
 
     UserMeVO updateProfile(Long userId, String username, UserProfileUpdateReq req);
+
+    UserMeVO bindEmail(Long userId, String username, UserEmailBindReq req);
 
     String updateAvatar(Long userId, String username, MultipartFile file);
 }

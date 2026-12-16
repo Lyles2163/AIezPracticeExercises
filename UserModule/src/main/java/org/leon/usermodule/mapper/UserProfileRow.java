@@ -12,6 +12,7 @@ public class UserProfileRow {
     private String roleId;
     private Integer status;
     private String phone;
+    private String email;
     private Date createdAt;
     private Date lastLoginAt;
     private String lastLoginIp;

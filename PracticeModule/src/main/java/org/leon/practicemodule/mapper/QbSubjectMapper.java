@@ -42,6 +42,21 @@ public interface QbSubjectMapper extends BaseMapper<QbSubject> {
             + "ORDER BY sort_order ASC, id DESC")
     List<QbSubject> selectPersonalSubjects(@Param("userId") Long userId);
 
+    /** 系统管理员专用：查出全部题库科目（含内置公共、他人个人及已停用科目），用于题库删除与清理管理页 */
+    @Select("SELECT id, name, owner_id, subject_key, icon, description, sort_order, status, created_at, updated_at "
+            + "FROM qb_subject "
+            + "ORDER BY CASE "
+            + "  WHEN owner_id = 1 AND (subject_key IS NULL OR subject_key NOT LIKE 'u1\\_%') THEN 0 "
+            + "  ELSE 1 END ASC, sort_order ASC, id DESC")
+    List<QbSubject> selectAllSubjectsForManage();
+
+    /** 一次查出多个科目的全部套卷数（不限 owner_id），供删除确认与题库清理页展示 */
+    @Select("<script>SELECT subject_id AS subjectId, COUNT(*) AS cnt FROM qb_paper "
+            + "WHERE subject_id IN "
+            + "<foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach> "
+            + "GROUP BY subject_id</script>")
+    List<StatCountRow> countAllPaperRows(@Param("ids") Collection<Long> ids);
+
     /** 一次查出多个科目的全部题目数（含停用），个人题库管理页使用 */
     @Select("<script>SELECT subject_id AS subjectId, COUNT(*) AS cnt FROM qb_question "
             + "WHERE subject_id IN "

@@ -55,37 +55,37 @@ class OjServiceTest {
     }
 
     @Test
-    @DisplayName("默认仅 Python 演示：提交 C / Java / C++ / Rust -> 40000 报服务器内存吃紧，且不落库不入队")
-    void rejectsNonPythonLanguagesWithMemoryTightMessage() {
-        for (String lang : new String[]{"c", "C", "java", "cpp", "rust"}) {
+    @DisplayName("默认仅 C 语言演示：提交 Python / Java / C++ / Rust -> 40000 报服务器内存吃紧，且不落库不入队")
+    void rejectsNonCLanguagesWithMemoryTightMessage() {
+        for (String lang : new String[]{"python", "python3", "py", "java", "cpp", "rust"}) {
             PracticeException ex = assertThrows(PracticeException.class,
-                    () -> service.submit(1L, req(1L, lang, "int main(){return 0;}")));
+                    () -> service.submit(1L, req(1L, lang, "print(1)")));
             assertEquals(PracticeErrorCode.BAD_REQUEST, ex.errorCode());
-            assertEquals(JudgeLanguage.PYTHON_ONLY_MESSAGE, ex.getMessage());
+            assertEquals(JudgeLanguage.C_ONLY_MESSAGE, ex.getMessage());
         }
         verify(submissionMapper, never()).insert(org.mockito.ArgumentMatchers.<OjSubmission>any());
         verify(publisher, never()).publish(any());
     }
 
     @Test
-    @DisplayName("DockerSandbox 默认仅 Python：传入非 Python 语言直接拒绝，不启动容器")
-    void dockerSandboxRejectsNonPythonWithoutStartingContainer() {
+    @DisplayName("DockerSandbox 默认仅 C 语言：传入 Python 直接拒绝，不启动容器")
+    void dockerSandboxRejectsNonCWithoutStartingContainer() {
         DockerSandbox sandbox = new DockerSandbox(384, 30_000, 1_048_576);
         OjCompileException ex = assertThrows(OjCompileException.class,
-                () -> sandbox.compile("int main(){return 0;}", JudgeLanguage.C));
-        assertEquals(JudgeLanguage.PYTHON_ONLY_MESSAGE, ex.getMessage());
+                () -> sandbox.compile("print(1)", JudgeLanguage.PYTHON));
+        assertEquals(JudgeLanguage.C_ONLY_MESSAGE, ex.getMessage());
     }
 
     @Test
-    @DisplayName("OjJudgeConsumer 收到非 Python 历史消息：直接落终态提示内存吃紧，不调判题沙箱")
-    void consumerRejectsNonPythonWithoutInvokingJudger() {
+    @DisplayName("OjJudgeConsumer 收到非 C 语言历史消息：直接落终态提示内存吃紧，不调判题沙箱")
+    void consumerRejectsNonCWithoutInvokingJudger() {
         OjJudger judger = mock(OjJudger.class);
         OjJudgeConsumer consumer = new OjJudgeConsumer(submissionMapper, problemMapper, testcaseMapper, judger);
 
         OjSubmission submission = new OjSubmission();
         submission.setId(88L);
         submission.setProblemId(9L);
-        submission.setLanguage("c");
+        submission.setLanguage("python3");
         submission.setStatus("PENDING");
         when(submissionMapper.selectById(88L)).thenReturn(submission);
 
@@ -98,7 +98,7 @@ class OjServiceTest {
         event.setSubmissionId(88L);
         consumer.onJudgeRequest(event);
 
-        verify(submissionMapper).markFinished(88L, "CE", 0, 2, 0L, JudgeLanguage.PYTHON_ONLY_MESSAGE);
+        verify(submissionMapper).markFinished(88L, "CE", 0, 2, 0L, JudgeLanguage.C_ONLY_MESSAGE);
         verify(judger, never()).judge(any(), any(), any(), any());
     }
 
@@ -111,7 +111,7 @@ class OjServiceTest {
         when(problemMapper.selectById(9L)).thenReturn(problem);
 
         PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(9L, "python3", "print(1)")));
+                () -> service.submit(1L, req(9L, "c", "int main(){return 0;}")));
 
         assertEquals(PracticeErrorCode.CONFLICT, ex.errorCode());
     }
@@ -126,13 +126,13 @@ class OjServiceTest {
         when(testcaseMapper.selectByProblemId(9L)).thenReturn(List.of());
 
         PracticeException ex = assertThrows(PracticeException.class,
-                () -> service.submit(1L, req(9L, "python3", "print(1)")));
+                () -> service.submit(1L, req(9L, "c", "int main(){return 0;}")));
 
         assertEquals(PracticeErrorCode.CONFLICT, ex.errorCode());
     }
 
     @Test
-    @DisplayName("正常提交 Python -> 落库后立刻投递，返回 submissionId")
+    @DisplayName("正常提交 C -> 落库后立刻投递，返回 submissionId")
     void publishesAfterInsert() {
         OjProblem problem = new OjProblem();
         problem.setId(9L);
@@ -145,7 +145,7 @@ class OjServiceTest {
             return 1;
         });
 
-        var vo = service.submit(7L, req(9L, "python3", "print(1 + 2)"));
+        var vo = service.submit(7L, req(9L, "C", "#include <stdio.h>\nint main(){return 0;}"));
 
         assertEquals(42L, vo.submissionId());
         verify(publisher).publish(42L);

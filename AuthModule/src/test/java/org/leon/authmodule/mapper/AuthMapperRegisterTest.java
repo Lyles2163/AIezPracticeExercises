@@ -15,17 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Task 6 Step 8 的自动化版本：真的往 users_dev 写一行，确认 phone 落库、
- * 并且唯一索引撞第二次时会变成 Spring 的 DuplicateKeyException（服务层靠这个分辨回话）。
- * <p>
- * 这是本仓库第一个连真库的测试，所以每个用例都在 AfterEach 里把自己插的行删掉，
- * 库里的 11 行存量数据不受影响。
+ * 集成测试：验证 register 把 phone / email 落库，且唯一索引冲突抛出带索引名的 DuplicateKeyException。
  */
 @SpringBootTest
 class AuthMapperRegisterTest {
 
     private static final String USERNAME = "mq_it_phone_20261012";
     private static final String PHONE = "13800001234";
+    private static final String EMAIL = "it_email_20261215@163.com";
 
     @Autowired
     private AuthMapper authMapper;
@@ -33,6 +30,7 @@ class AuthMapperRegisterTest {
     @AfterEach
     void cleanUp() {
         authMapper.delete(new LambdaQueryWrapper<Users>().eq(Users::getUsername, USERNAME));
+        authMapper.delete(new LambdaQueryWrapper<Users>().eq(Users::getUsername, USERNAME + "_2"));
     }
 
     private Users findByName(String username) {
@@ -40,25 +38,48 @@ class AuthMapperRegisterTest {
     }
 
     @Test
-    @DisplayName("register 把 phone 写进 users_dev")
-    void shouldPersistPhone() {
-        authMapper.register(USERNAME, "$2a$10$itertesthash", PHONE);
+    @DisplayName("register 把 phone 与 email 写进 users_dev")
+    void shouldPersistPhoneAndEmail() {
+        authMapper.register(USERNAME, "$2a$10$itertesthash", PHONE, EMAIL);
 
         Users saved = findByName(USERNAME);
         assertNotNull(saved, "注册后应能按用户名查回该行");
         assertEquals(PHONE, saved.getPhone());
+        assertEquals(EMAIL, saved.getEmail());
         assertEquals(USERNAME, saved.getUsername());
         assertNotNull(saved.getId());
+        assertEquals(1L, authMapper.countByEmail(EMAIL));
+    }
+
+    @Test
+    @DisplayName("同一邮箱换用户名再注册：撞 uk_users_dev_email，抛 DuplicateKeyException")
+    void shouldRejectDuplicateEmail() {
+        authMapper.register(USERNAME, "$2a$10$itertesthash", null, EMAIL);
+
+        DuplicateKeyException e = assertThrows(DuplicateKeyException.class,
+                () -> authMapper.register(USERNAME + "_2", "$2a$10$itertesthash", null, EMAIL));
+        assertTrue(e.getMostSpecificCause().getMessage().contains("uk_users_dev_email"),
+                "异常信息里必须带索引名，服务层才能分辨是邮箱冲突");
     }
 
     @Test
     @DisplayName("同一手机号换用户名再注册：撞 uk_users_dev_phone，抛 DuplicateKeyException")
     void shouldRejectDuplicatePhone() {
-        authMapper.register(USERNAME, "$2a$10$itertesthash", PHONE);
+        authMapper.register(USERNAME, "$2a$10$itertesthash", PHONE, null);
 
         DuplicateKeyException e = assertThrows(DuplicateKeyException.class,
-                () -> authMapper.register(USERNAME + "_2", "$2a$10$itertesthash", PHONE));
+                () -> authMapper.register(USERNAME + "_2", "$2a$10$itertesthash", PHONE, null));
         assertTrue(e.getMostSpecificCause().getMessage().contains("uk_users_dev_phone"),
                 "异常信息里必须带索引名，服务层才能分辨是手机号冲突");
+    }
+
+    @Test
+    @DisplayName("countUsers 统计 users_dev 当前行数，注册新用户后应 +1")
+    void shouldCountUsersAccurately() {
+        long before = authMapper.countUsers();
+        authMapper.register(USERNAME, "$2a$10$itertesthash", PHONE, EMAIL);
+        long after = authMapper.countUsers();
+
+        assertEquals(before + 1, after);
     }
 }

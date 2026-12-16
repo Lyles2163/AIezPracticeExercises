@@ -2,8 +2,12 @@ package org.leon.usermodule.service.impl;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import org.leon.usermodule.feign.AuthModuleClient;
 import org.leon.usermodule.mapper.UserProfileExtMapper;
 import org.leon.usermodule.mapper.UserProfileRow;
+import org.leon.usermodule.pojo.InternalEmailCodeVerifyReq;
+import org.leon.usermodule.pojo.InternalEmailCodeVerifyResp;
+import org.leon.usermodule.pojo.UserEmailBindReq;
 import org.leon.usermodule.pojo.Users;
 import org.leon.usermodule.pojo.UserProfileUpdateReq;
 import org.leon.usermodule.pojo.vo.UserMeVO;
@@ -11,11 +15,13 @@ import org.leon.usermodule.service.UserAvatarStorage;
 import org.leon.usermodule.service.UsersService;
 import org.leon.usermodule.mapper.UsersMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -27,6 +33,10 @@ import java.util.regex.Pattern;
 public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
     implements UsersService {
     private static final Pattern CN_MOBILE = Pattern.compile("^1[3-9]\\d{9}$");
+    private static final int MAX_EMAIL_LENGTH = 128;
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(
+            "^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9])?@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$");
+    private static final Pattern EMAIL_CODE_PATTERN = Pattern.compile("^\\d{6}$");
 
     @Autowired
     private UsersMapper usersMapper;
@@ -36,6 +46,9 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
 
     @Autowired
     private UserAvatarStorage userAvatarStorage;
+
+    @Autowired(required = false)
+    private AuthModuleClient authModuleClient;
 
     @Override
     public List<Users> selectAll() {
@@ -92,6 +105,56 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
     }
 
     @Override
+    public UserMeVO bindEmail(Long userId, String username, UserEmailBindReq req) {
+        UserProfileRow current = findProfileRow(userId, username);
+        if (current == null) {
+            throw new IllegalArgumentException("用户身份不存在，请重新登录");
+        }
+        if (req == null) {
+            throw new IllegalArgumentException("请提供要绑定的邮箱与验证码");
+        }
+        String email = req.getEmail() == null ? "" : req.getEmail().trim().toLowerCase(Locale.ROOT);
+        if (email.isEmpty() || email.length() > MAX_EMAIL_LENGTH || email.contains("..")
+                || !EMAIL_PATTERN.matcher(email).matches()) {
+            throw new IllegalArgumentException("请输入有效的邮箱地址");
+        }
+        String emailCode = req.getEmailCode() == null ? "" : req.getEmailCode().trim();
+        if (!EMAIL_CODE_PATTERN.matcher(emailCode).matches()) {
+            throw new IllegalArgumentException("请输入 6 位邮箱验证码");
+        }
+        if (usersMapper.countEmailOwnedByOther(email, current.getUserId()) > 0) {
+            throw new IllegalArgumentException("该邮箱已被其他账号绑定");
+        }
+        if (authModuleClient == null) {
+            throw new IllegalArgumentException("邮箱验证码校验服务暂不可用，请稍后重试");
+        }
+        InternalEmailCodeVerifyResp verifyResp;
+        try {
+            verifyResp = authModuleClient.verifyAndConsumeEmailCode(
+                    new InternalEmailCodeVerifyReq(email, emailCode));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("邮箱验证码校验服务暂不可用，请稍后重试");
+        }
+        if (verifyResp == null || !verifyResp.isOk()) {
+            String msg = (verifyResp != null && StringUtils.hasText(verifyResp.getMessage()))
+                    ? verifyResp.getMessage()
+                    : "邮箱验证码错误或已过期";
+            throw new IllegalArgumentException(msg);
+        }
+        try {
+            usersMapper.updateEmail(current.getUserId(), email);
+        } catch (DuplicateKeyException e) {
+            throw new IllegalArgumentException("该邮箱已被其他账号绑定");
+        }
+        UserProfileRow refreshed = findProfileRow(current.getUserId(), current.getUsername());
+        if (refreshed != null) {
+            return toVo(refreshed);
+        }
+        current.setEmail(email);
+        return toVo(current);
+    }
+
+    @Override
     public String updateAvatar(Long userId, String username, MultipartFile file) {
         UserProfileRow current = findProfileRow(userId, username);
         if (current == null) {
@@ -135,6 +198,7 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
                 row.getRoleId(),
                 row.getStatus(),
                 row.getPhone(),
+                row.getEmail(),
                 row.getCreatedAt() == null ? null : row.getCreatedAt().getTime(),
                 row.getLastLoginAt() == null ? null : row.getLastLoginAt().getTime(),
                 row.getLastLoginIp(),

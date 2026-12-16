@@ -54,7 +54,7 @@ public class OjService {
                      OjSubmissionMapper submissionMapper,
                      OjJudgePublisher publisher,
                      int maxSourceBytes) {
-        this(problemMapper, testcaseMapper, submissionMapper, publisher, maxSourceBytes, "python3", null, null);
+        this(problemMapper, testcaseMapper, submissionMapper, publisher, maxSourceBytes, "c", null, null);
     }
 
     public OjService(OjProblemMapper problemMapper,
@@ -72,7 +72,7 @@ public class OjService {
                      OjSubmissionMapper submissionMapper,
                      OjJudgePublisher publisher,
                      @Value("${oj.sandbox.max-source-bytes:65536}") int maxSourceBytes,
-                     @Value("${oj.sandbox.allowed-languages:python3}") String allowedLanguages,
+                     @Value("${oj.sandbox.allowed-languages:c}") String allowedLanguages,
                      ResourceShareMapper shareMapper,
                      CommunityUserHelper userHelper) {
         this.problemMapper = problemMapper;

@@ -6,6 +6,8 @@ import org.leon.authmodule.pojo.RegisterRequest;
 import org.leon.authmodule.pojo.Result;
 import org.leon.authmodule.pojo.Users;
 
+import java.util.Map;
+
 /**
 * @author Administrator
 * @description 针对表【users_dev(用户核心账号表)】的数据库操作Service
@@ -17,6 +19,11 @@ public interface AuthService extends IService<Users> {
 
     Result login(LoginRequest request, String clientIp);
 
+    /**
+     * 给已经通过身份校验的用户落登录态并签发 JWT。
+     * 账号密码登录与微信扫码登录共用这一段，保证 Redis 登录态、登录事件、最后登录时间行为一致。
+     */
+    Map<String, Object> issueLogin(Users users, String clientIp);
 
     Result logout(String token);
 }
