@@ -8,4 +8,6 @@ package org.leon.authmodule.service;
 public interface EmailSender {
 
     void sendRegisterCode(String toEmail, String code, int expireMinutes);
+
+    void sendPasswordResetCode(String toEmail, String code, int expireMinutes);
 }

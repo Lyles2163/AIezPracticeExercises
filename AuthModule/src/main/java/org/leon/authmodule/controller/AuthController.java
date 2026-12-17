@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.leon.authmodule.pojo.LoginRequest;
 import org.leon.authmodule.pojo.RegisterRequest;
+import org.leon.authmodule.pojo.ResetPasswordRequest;
 import org.leon.authmodule.pojo.Result;
 import org.leon.authmodule.pojo.SendEmailCodeRequest;
 import org.leon.authmodule.service.AuthService;
@@ -165,6 +166,20 @@ public class AuthController {
     @PostMapping("/register")
     public Result register(@RequestBody RegisterRequest request) {
         return AuthService.register(request);
+    }
+
+    @LogBiz(value = "发送重置密码邮箱验证码", type = "AUTH_PASSWORD_RESET_CODE")
+    @PostMapping(value = "/password/send-code", produces = "application/json")
+    public Result sendResetPasswordEmailCode(@RequestBody(required = false) SendEmailCodeRequest request,
+                                             HttpServletRequest servletRequest) {
+        String email = request == null ? null : request.getEmail();
+        return emailCodeService.sendPasswordResetCode(email, IpUtil.getClientIp(servletRequest));
+    }
+
+    @LogBiz(value = "邮箱验证码重置密码", type = "AUTH_PASSWORD_RESET")
+    @PostMapping(value = "/password/reset", produces = "application/json")
+    public Result resetPassword(@RequestBody(required = false) ResetPasswordRequest request) {
+        return AuthService.resetPasswordByEmail(request);
     }
 
 

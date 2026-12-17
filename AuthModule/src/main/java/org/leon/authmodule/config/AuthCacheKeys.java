@@ -15,6 +15,11 @@ public final class AuthCacheKeys {
     private static final String EMAIL_DAILY_PREFIX = "auth:email:daily:";
     private static final String EMAIL_IP_PREFIX = "auth:email:ip:";
     private static final String EMAIL_FAIL_PREFIX = "auth:email:fail:";
+    private static final String EMAIL_RESET_CODE_PREFIX = "auth:email:reset:code:";
+    private static final String EMAIL_RESET_LIMIT_PREFIX = "auth:email:reset:limit:";
+    private static final String EMAIL_RESET_SENDING_PREFIX = "auth:email:reset:sending:";
+    private static final String EMAIL_RESET_DAILY_PREFIX = "auth:email:reset:daily:";
+    private static final String EMAIL_RESET_FAIL_PREFIX = "auth:email:reset:fail:";
     private static final String USER_COUNT_KEY = "auth:stats:user-count";
     private static final String OAUTH_STATE_PREFIX = "auth:oauth:state:";
 
@@ -55,6 +60,26 @@ public final class AuthCacheKeys {
 
     public static String emailFailKey(String email) {
         return EMAIL_FAIL_PREFIX + email;
+    }
+
+    public static String emailResetCodeKey(String email) {
+        return EMAIL_RESET_CODE_PREFIX + email;
+    }
+
+    public static String emailResetLimitKey(String email) {
+        return EMAIL_RESET_LIMIT_PREFIX + email;
+    }
+
+    public static String emailResetSendingLockKey(String email) {
+        return EMAIL_RESET_SENDING_PREFIX + email;
+    }
+
+    public static String emailResetDailyKey(String ymd, String email) {
+        return EMAIL_RESET_DAILY_PREFIX + ymd + ":" + email;
+    }
+
+    public static String emailResetFailKey(String email) {
+        return EMAIL_RESET_FAIL_PREFIX + email;
     }
 
     public static String userCountKey() {

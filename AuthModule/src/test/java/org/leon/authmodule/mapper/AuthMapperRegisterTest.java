@@ -82,4 +82,22 @@ class AuthMapperRegisterTest {
 
         assertEquals(before + 1, after);
     }
+
+    @Test
+    @DisplayName("selectByEmail 与 updatePasswordById 正确按绑定邮箱查人并更新密码哈希")
+    void shouldSelectByEmailAndUpdatePasswordById() {
+        authMapper.register(USERNAME, "$2a$10$oldhash", PHONE, EMAIL);
+
+        Users byEmail = authMapper.selectByEmail(EMAIL);
+        assertNotNull(byEmail);
+        assertEquals(USERNAME, byEmail.getUsername());
+        assertEquals("$2a$10$oldhash", byEmail.getPassword_hash());
+
+        int affected = authMapper.updatePasswordById(byEmail.getId(), "$2a$10$newhash");
+        assertEquals(1, affected);
+
+        Users updated = authMapper.selectByEmail(EMAIL);
+        assertNotNull(updated);
+        assertEquals("$2a$10$newhash", updated.getPassword_hash());
+    }
 }

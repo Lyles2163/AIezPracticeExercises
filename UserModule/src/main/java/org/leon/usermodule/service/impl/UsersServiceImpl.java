@@ -142,16 +142,18 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
             throw new IllegalArgumentException(msg);
         }
         try {
-            usersMapper.updateEmail(current.getUserId(), email);
+            int affected = usersMapper.updateEmail(current.getUserId(), email);
+            if (affected <= 0) {
+                throw new IllegalArgumentException("邮箱写入数据库失败，请稍后重试");
+            }
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("该邮箱已被其他账号绑定");
         }
         UserProfileRow refreshed = findProfileRow(current.getUserId(), current.getUsername());
-        if (refreshed != null) {
-            return toVo(refreshed);
+        if (refreshed == null || !email.equalsIgnoreCase(refreshed.getEmail())) {
+            throw new IllegalArgumentException("邮箱写入校验失败，请刷新后重试");
         }
-        current.setEmail(email);
-        return toVo(current);
+        return toVo(refreshed);
     }
 
     @Override

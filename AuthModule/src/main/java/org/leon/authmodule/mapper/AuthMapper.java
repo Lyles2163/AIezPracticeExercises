@@ -18,7 +18,11 @@ public interface AuthMapper extends BaseMapper<Users> {
 
     Users selectByUserId(Long userID);
 
+    Users selectByEmail(@Param("email") String email);
+
     long countByEmail(@Param("email") String email);
+
+    int updatePasswordById(@Param("userId") Long userId, @Param("encodedPassword") String encodedPassword);
 
     /** 第三方 OAuth 首次登录建号：只写 username / password_hash，其余列走库默认值，回填自增 id */
     int insertOAuthUser(Users user);

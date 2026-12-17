@@ -51,6 +51,7 @@ class OAuthLoginServiceTest {
     @Mock private OAuthProviderClient qqClient;
     @Mock private OAuthProviderClient googleClient;
     @Mock private OAuthProviderClient alipayClient;
+    @Mock private OAuthProviderClient giteeClient;
     @Mock private StringRedisTemplate stringRedisTemplate;
     @Mock private ValueOperations<String, String> valueOps;
     @Mock private AuthMapper authMapper;
@@ -69,6 +70,7 @@ class OAuthLoginServiceTest {
         lenient().when(qqClient.provider()).thenReturn(OAuthProvider.QQ);
         lenient().when(googleClient.provider()).thenReturn(OAuthProvider.GOOGLE);
         lenient().when(alipayClient.provider()).thenReturn(OAuthProvider.ALIPAY);
+        lenient().when(giteeClient.provider()).thenReturn(OAuthProvider.GITEE);
 
         properties = new OAuthProperties();
         properties.setStateTtlSeconds(300);
@@ -84,10 +86,13 @@ class OAuthLoginServiceTest {
         properties.getAlipay().setClientId("ali-id");
         properties.getAlipay().setClientSecret("ali-private-key");
         properties.getAlipay().setRedirectUri("http://localhost:5173/oauth/callback/alipay");
+        properties.getGitee().setClientId("gt-id");
+        properties.getGitee().setClientSecret("gt-sec");
+        properties.getGitee().setRedirectUri("http://localhost:5173/oauth/callback/gitee");
 
         service = new OAuthLoginServiceImpl(
                 properties,
-                List.of(githubClient, qqClient, googleClient, alipayClient),
+                List.of(githubClient, qqClient, googleClient, alipayClient, giteeClient),
                 stringRedisTemplate,
                 authMapper,
                 userOAuthMapper,
@@ -308,6 +313,34 @@ class OAuthLoginServiceTest {
         ArgumentCaptor<Users> userCap = ArgumentCaptor.forClass(Users.class);
         verify(authMapper).insertOAuthUser(userCap.capture());
         assertTrue(userCap.getValue().getUsername().startsWith("ali_"));
+    }
+
+    @Test
+    @DisplayName("回调：Gitee 首次登录自动创建 gt_ 账号并绑定 user_oauth")
+    void handleCallbackShouldAutoCreateGiteeUserOnFirstLogin() {
+        when(valueOps.getAndDelete(AuthCacheKeys.oauthStateKey("gitee", "st-gt"))).thenReturn("http://localhost:5173/oauth/callback/gitee");
+        when(giteeClient.fetchUserProfile(eq(properties.getGitee()), eq("gt-code")))
+                .thenReturn(new OAuthUserProfile(OAuthProvider.GITEE, "gt_uid_7", null, "码云用户", "https://a/gt.png"));
+        when(userOAuthMapper.selectByProviderAndUid("gitee", "gt_uid_7")).thenReturn(null);
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hash");
+        doAnswer(inv -> {
+            Users u = inv.getArgument(0);
+            u.setId(92L);
+            return 1;
+        }).when(authMapper).insertOAuthUser(any(Users.class));
+        Users saved = new Users();
+        saved.setId(92L);
+        saved.setUsername("gt_1234567890");
+        when(authMapper.selectByUserId(92L)).thenReturn(saved);
+        when(authService.issueLogin(saved, CLIENT_IP)).thenReturn(new HashMap<>(Map.of("token", "jwt-gt")));
+
+        Map<String, Object> res = service.handleCallback("gitee", "gt-code", "st-gt", CLIENT_IP);
+
+        assertEquals("jwt-gt", res.get("token"));
+        assertEquals("gitee", res.get("provider"));
+        ArgumentCaptor<Users> userCap = ArgumentCaptor.forClass(Users.class);
+        verify(authMapper).insertOAuthUser(userCap.capture());
+        assertTrue(userCap.getValue().getUsername().startsWith("gt_"));
     }
 
     @Test

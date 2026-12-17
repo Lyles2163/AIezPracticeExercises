@@ -57,6 +57,8 @@ public class JwtAuthGlobalFilter implements GlobalFilter, Ordered {
             "/auth/captcha",
             "/auth/sms/send",
             "/auth/email/send-code",
+            "/auth/password/send-code",
+            "/auth/password/reset",
             "/auth/user-count",
             // 第三方 OAuth2（GitHub / QQ）登录：获取授权链接与回调换 JWT
             "/auth/oauth/",

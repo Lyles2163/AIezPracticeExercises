@@ -31,12 +31,15 @@ public class OAuthProperties {
 
     private ProviderConfig alipay = new ProviderConfig("http://localhost:5173/oauth/callback/alipay");
 
+    private ProviderConfig gitee = new ProviderConfig("http://localhost:5173/oauth/callback/gitee");
+
     public ProviderConfig configOf(OAuthProvider provider) {
         return switch (provider) {
             case GITHUB -> github;
             case QQ -> qq;
             case GOOGLE -> google;
             case ALIPAY -> alipay;
+            case GITEE -> gitee;
         };
     }
 

@@ -19,4 +19,10 @@ public class MockEmailSender implements EmailSender {
         log.info("[邮件验证码-MOCK] to={} code={} expireMinutes={}（当前 auth.mail.mock=true，未真实连接 163 SMTP）",
                 toEmail, code, expireMinutes);
     }
+
+    @Override
+    public void sendPasswordResetCode(String toEmail, String code, int expireMinutes) {
+        log.info("[重置密码验证码-MOCK] to={} code={} expireMinutes={}（当前 auth.mail.mock=true，未真实连接 163 SMTP）",
+                toEmail, code, expireMinutes);
+    }
 }

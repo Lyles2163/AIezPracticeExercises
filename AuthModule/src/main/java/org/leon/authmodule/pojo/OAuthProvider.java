@@ -9,7 +9,8 @@ public enum OAuthProvider {
     GITHUB("github", "gh_", "GitHub", "OAUTH_GITHUB_CLIENT_ID / OAUTH_GITHUB_CLIENT_SECRET"),
     QQ("qq", "qq_", "QQ", "OAUTH_QQ_APP_ID / OAUTH_QQ_APP_KEY"),
     GOOGLE("google", "gg_", "Google", "OAUTH_GOOGLE_CLIENT_ID / OAUTH_GOOGLE_CLIENT_SECRET"),
-    ALIPAY("alipay", "ali_", "支付宝", "OAUTH_ALIPAY_APP_ID / OAUTH_ALIPAY_PRIVATE_KEY");
+    ALIPAY("alipay", "ali_", "支付宝", "OAUTH_ALIPAY_APP_ID / OAUTH_ALIPAY_PRIVATE_KEY"),
+    GITEE("gitee", "gt_", "Gitee", "OAUTH_GITEE_CLIENT_ID / OAUTH_GITEE_CLIENT_SECRET");
 
     private final String code;
     private final String usernamePrefix;

@@ -73,12 +73,49 @@ public class EmailCodeServiceImpl implements EmailCodeService {
         if (!isValidEmail(email)) {
             return Result.error("请输入有效的邮箱地址");
         }
-
         if (authMapper.countByEmail(email) > 0) {
             return Result.error("该邮箱已注册");
         }
+        return sendCodeWithKeys(
+                email,
+                clientIp,
+                AuthCacheKeys.emailCodeKey(email),
+                AuthCacheKeys.emailLimitKey(email),
+                AuthCacheKeys.emailSendingLockKey(email),
+                AuthCacheKeys.emailDailyKey(LocalDate.now().format(YMD_FORMATTER), email),
+                AuthCacheKeys.emailFailKey(email),
+                false);
+    }
 
-        String limitKey = AuthCacheKeys.emailLimitKey(email);
+    @Override
+    public Result sendPasswordResetCode(String rawEmail, String clientIp) {
+        String email = normalizeEmail(rawEmail);
+        if (!isValidEmail(email)) {
+            return Result.error("请输入有效的邮箱地址");
+        }
+        if (authMapper.countByEmail(email) <= 0) {
+            return Result.error("该邮箱未绑定任何账号");
+        }
+        return sendCodeWithKeys(
+                email,
+                clientIp,
+                AuthCacheKeys.emailResetCodeKey(email),
+                AuthCacheKeys.emailResetLimitKey(email),
+                AuthCacheKeys.emailResetSendingLockKey(email),
+                AuthCacheKeys.emailResetDailyKey(LocalDate.now().format(YMD_FORMATTER), email),
+                AuthCacheKeys.emailResetFailKey(email),
+                true);
+    }
+
+    private Result sendCodeWithKeys(
+            String email,
+            String clientIp,
+            String codeKey,
+            String limitKey,
+            String sendingKey,
+            String dailyKey,
+            String failKey,
+            boolean passwordReset) {
         Long remainCooldown = redisTemplate.getExpire(limitKey, TimeUnit.SECONDS);
         if (remainCooldown != null && remainCooldown > 0) {
             return Result.error("验证码发送过于频繁，请 " + remainCooldown + " 秒后再试");
@@ -87,7 +124,6 @@ public class EmailCodeServiceImpl implements EmailCodeService {
             return Result.error("验证码发送过于频繁，请稍后再试");
         }
 
-        String dailyKey = AuthCacheKeys.emailDailyKey(LocalDate.now().format(YMD_FORMATTER), email);
         long dailyCount = parseCount(redisTemplate.opsForValue().get(dailyKey));
         if (dailyCount >= properties.getDailyLimitPerEmail()) {
             return Result.error("该邮箱今日发送验证码次数已达上限，请明天再试");
@@ -102,7 +138,6 @@ public class EmailCodeServiceImpl implements EmailCodeService {
             }
         }
 
-        String sendingKey = AuthCacheKeys.emailSendingLockKey(email);
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(sendingKey, "1", SENDING_LOCK_TTL);
         if (!Boolean.TRUE.equals(locked)) {
             return Result.error("验证码正在发送中，请勿重复点击");
@@ -114,12 +149,15 @@ public class EmailCodeServiceImpl implements EmailCodeService {
             int expireMinutes = Math.max(1, (int) Math.ceil(codeTtlSeconds / 60.0));
 
             String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
-            emailSender.sendRegisterCode(email, code, expireMinutes);
+            if (passwordReset) {
+                emailSender.sendPasswordResetCode(email, code, expireMinutes);
+            } else {
+                emailSender.sendRegisterCode(email, code, expireMinutes);
+            }
 
             // 发信成功后再写验证码、冷却与计数，确保 SMTP 异常或退信时不把用户锁进 60s 冷却
-            redisTemplate.opsForValue().set(
-                    AuthCacheKeys.emailCodeKey(email), code, Duration.ofSeconds(codeTtlSeconds));
-            redisTemplate.delete(AuthCacheKeys.emailFailKey(email));
+            redisTemplate.opsForValue().set(codeKey, code, Duration.ofSeconds(codeTtlSeconds));
+            redisTemplate.delete(failKey);
             redisTemplate.opsForValue().set(limitKey, "1", Duration.ofSeconds(cooldownSeconds));
 
             Long newDaily = redisTemplate.opsForValue().increment(dailyKey);
@@ -141,7 +179,7 @@ public class EmailCodeServiceImpl implements EmailCodeService {
             log.warn("[邮箱验证码] 邮件配置未就绪: {}", e.getMessage());
             return Result.error(e.getMessage());
         } catch (Exception e) {
-            log.error("[邮箱验证码] 163 SMTP 发送失败 to={} ip={}", maskEmail(email), cleanIp, e);
+            log.error("[邮箱验证码] 163 SMTP 发送失败 to={} ip={} reset={}", maskEmail(email), cleanIp, passwordReset, e);
             return Result.error("验证码邮件发送失败，请检查邮箱地址或稍后重试");
         } finally {
             redisTemplate.delete(sendingKey);
@@ -151,19 +189,41 @@ public class EmailCodeServiceImpl implements EmailCodeService {
     @Override
     public VerifyResult verifyCode(String rawEmail, String rawCode) {
         String email = normalizeEmail(rawEmail);
+        return verifyWithKeys(email, rawCode, AuthCacheKeys.emailCodeKey(email), AuthCacheKeys.emailFailKey(email));
+    }
+
+    @Override
+    public boolean consumeCode(String rawEmail, String rawCode) {
+        String email = normalizeEmail(rawEmail);
+        return consumeWithKeys(email, rawCode, AuthCacheKeys.emailCodeKey(email), AuthCacheKeys.emailFailKey(email));
+    }
+
+    @Override
+    public VerifyResult verifyPasswordResetCode(String rawEmail, String rawCode) {
+        String email = normalizeEmail(rawEmail);
+        return verifyWithKeys(
+                email, rawCode, AuthCacheKeys.emailResetCodeKey(email), AuthCacheKeys.emailResetFailKey(email));
+    }
+
+    @Override
+    public boolean consumePasswordResetCode(String rawEmail, String rawCode) {
+        String email = normalizeEmail(rawEmail);
+        return consumeWithKeys(
+                email, rawCode, AuthCacheKeys.emailResetCodeKey(email), AuthCacheKeys.emailResetFailKey(email));
+    }
+
+    private VerifyResult verifyWithKeys(String email, String rawCode, String codeKey, String failKey) {
         String code = rawCode == null ? "" : rawCode.trim();
         if (!isValidEmail(email) || !CODE_PATTERN.matcher(code).matches()) {
             return VerifyResult.INVALID_OR_EXPIRED;
         }
 
-        String codeKey = AuthCacheKeys.emailCodeKey(email);
         String expected = redisTemplate.opsForValue().get(codeKey);
         if (expected == null) {
             return VerifyResult.INVALID_OR_EXPIRED;
         }
 
         if (!expected.equals(code)) {
-            String failKey = AuthCacheKeys.emailFailKey(email);
             Long failures = redisTemplate.opsForValue().increment(failKey);
             if (failures != null && failures == 1L) {
                 redisTemplate.expire(failKey, Duration.ofSeconds(Math.max(60, properties.getCodeTtlSeconds())));
@@ -180,22 +240,19 @@ public class EmailCodeServiceImpl implements EmailCodeService {
         return VerifyResult.OK;
     }
 
-    @Override
-    public boolean consumeCode(String rawEmail, String rawCode) {
-        String email = normalizeEmail(rawEmail);
+    private boolean consumeWithKeys(String email, String rawCode, String codeKey, String failKey) {
         String code = rawCode == null ? "" : rawCode.trim();
         if (!isValidEmail(email) || !CODE_PATTERN.matcher(code).matches()) {
             return false;
         }
 
-        String codeKey = AuthCacheKeys.emailCodeKey(email);
         String stored = redisTemplate.opsForValue().get(codeKey);
         if (stored == null || !stored.equals(code)) {
             return false;
         }
         boolean deleted = Boolean.TRUE.equals(redisTemplate.delete(codeKey));
         if (deleted) {
-            redisTemplate.delete(AuthCacheKeys.emailFailKey(email));
+            redisTemplate.delete(failKey);
         }
         return deleted;
     }

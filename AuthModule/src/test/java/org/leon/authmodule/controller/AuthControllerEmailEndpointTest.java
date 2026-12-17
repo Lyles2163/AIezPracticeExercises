@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.leon.authmodule.pojo.RegisterRequest;
+import org.leon.authmodule.pojo.ResetPasswordRequest;
 import org.leon.authmodule.pojo.Result;
 import org.leon.authmodule.service.AuthService;
 import org.leon.authmodule.service.EmailCodeService;
@@ -75,5 +76,42 @@ class AuthControllerEmailEndpointTest {
         expected.setEmail("alice@163.com");
         expected.setEmailCode("123456");
         verify(authService).register(expected);
+    }
+
+    @Test
+    @DisplayName("POST /auth/password/send-code 发送重置密码邮箱验证码")
+    void sendResetPasswordCodeEndpointReturnsCooldownPayload() throws Exception {
+        when(emailCodeService.sendPasswordResetCode(eq("user@163.com"), anyString()))
+                .thenReturn(Result.success(Map.of("cooldownSeconds", 60, "expireSeconds", 300)));
+
+        mockMvc.perform(post("/auth/password/send-code")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user@163.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1))
+                .andExpect(jsonPath("$.data.cooldownSeconds").value(60))
+                .andExpect(jsonPath("$.data.expireSeconds").value(300));
+    }
+
+    @Test
+    @DisplayName("POST /auth/password/reset 反序列化邮箱、验证码与新密码并交由 AuthService 处理")
+    void resetPasswordEndpointForwardsRequest() throws Exception {
+        when(authService.resetPasswordByEmail(any(ResetPasswordRequest.class)))
+                .thenReturn(Result.success(Map.of("username", "alice01", "message", "密码重置成功，请使用新密码登录")));
+
+        mockMvc.perform(post("/auth/password/reset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@163.com\",\"emailCode\":\"654321\",\"newPassword\":\"newPass1234\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(1))
+                .andExpect(jsonPath("$.data.username").value("alice01"));
+
+        ResetPasswordRequest expected = new ResetPasswordRequest();
+        expected.setEmail("alice@163.com");
+        expected.setEmailCode("654321");
+        expected.setNewPassword("newPass1234");
+        verify(authService).resetPasswordByEmail(expected);
     }
 }

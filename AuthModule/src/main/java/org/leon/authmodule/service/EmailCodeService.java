@@ -24,4 +24,13 @@ public interface EmailCodeService {
 
     /** 原子消费并删除已校验通过的验证码 */
     boolean consumeCode(String rawEmail, String rawCode);
+
+    /** 发送忘记密码重置验证码（要求邮箱已绑定账号，且 Redis 键与注册码严格隔离） */
+    Result sendPasswordResetCode(String rawEmail, String clientIp);
+
+    /** 校验忘记密码重置验证码（独立错次计数，超限立即作废） */
+    VerifyResult verifyPasswordResetCode(String rawEmail, String rawCode);
+
+    /** 原子消费并删除忘记密码重置验证码 */
+    boolean consumePasswordResetCode(String rawEmail, String rawCode);
 }

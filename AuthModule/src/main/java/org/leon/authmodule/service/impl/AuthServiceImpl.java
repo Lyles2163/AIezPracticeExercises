@@ -7,6 +7,7 @@ import org.leon.authmodule.mapper.AuthMapper;
 import org.leon.authmodule.mq.LoginEventPublisher;
 import org.leon.authmodule.pojo.LoginRequest;
 import org.leon.authmodule.pojo.RegisterRequest;
+import org.leon.authmodule.pojo.ResetPasswordRequest;
 import org.leon.authmodule.pojo.Result;
 import org.leon.authmodule.pojo.Users;
 import org.leon.authmodule.pojo.mq.LoginSuccessEvent;
@@ -216,6 +217,64 @@ public class AuthServiceImpl extends ServiceImpl<AuthMapper, Users>
         }
 
         return Result.success("退出成功");
+    }
+
+    @Override
+    public Result resetPasswordByEmail(ResetPasswordRequest request) {
+        if (request == null) {
+            return Result.error("请填写重置密码信息");
+        }
+
+        String email = emailCodeService.normalizeEmail(request.getEmail());
+        if (!emailCodeService.isValidEmail(email)) {
+            return Result.error("请输入有效的邮箱地址");
+        }
+
+        String emailCode = request.getEmailCode() == null ? "" : request.getEmailCode().trim();
+        if (!EMAIL_CODE_PATTERN.matcher(emailCode).matches()) {
+            return Result.error("请输入 6 位数字邮箱验证码");
+        }
+
+        String newPassword = request.getNewPassword();
+        if (newPassword == null || newPassword.length() < PASSWORD_MIN || newPassword.length() > PASSWORD_MAX) {
+            return Result.error("新密码长度需为 8-64 位");
+        }
+
+        EmailCodeService.VerifyResult verifyResult = emailCodeService.verifyPasswordResetCode(email, emailCode);
+        if (verifyResult == EmailCodeService.VerifyResult.TOO_MANY_ATTEMPTS) {
+            return Result.error("邮箱验证码错误次数过多，请重新获取");
+        }
+        if (verifyResult != EmailCodeService.VerifyResult.OK) {
+            return Result.error("邮箱验证码错误或已过期");
+        }
+
+        Users user = AuthMapper.selectByEmail(email);
+        if (user == null) {
+            return Result.error("该邮箱未绑定任何账号");
+        }
+        if (Integer.valueOf(0).equals(user.getStatus()) || Integer.valueOf(3).equals(user.getStatus())) {
+            return Result.error("该账号已禁用或注销，无法重置密码");
+        }
+
+        if (!emailCodeService.consumePasswordResetCode(email, emailCode)) {
+            return Result.error("邮箱验证码错误或已过期");
+        }
+
+        String encodedPassword = passwordEncoder.encode(newPassword);
+        int affected = AuthMapper.updatePasswordById(user.getId(), encodedPassword);
+        if (affected <= 0) {
+            return Result.error("密码重置失败，请稍后重试");
+        }
+
+        if (authRedisService != null) {
+            authRedisService.deleteLoginInfo(user.getId());
+        }
+
+        log.info("[忘记密码] 密码重置成功 userId={} username={}", user.getId(), user.getUsername());
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("username", user.getUsername());
+        payload.put("message", "密码重置成功，请使用新密码登录");
+        return Result.success(payload);
     }
 
 

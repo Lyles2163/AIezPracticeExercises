@@ -110,6 +110,7 @@ class UsersServiceProfileTest {
 
         when(mapper.selectProfileById(1L)).thenReturn(existing, existing, existing, updated);
         when(mapper.countEmailOwnedByOther("admin@163.com", 1L)).thenReturn(0L);
+        when(mapper.updateEmail(1L, "admin@163.com")).thenReturn(1);
         when(authModuleClient.verifyAndConsumeEmailCode(new InternalEmailCodeVerifyReq("admin@163.com", "000000")))
                 .thenReturn(new InternalEmailCodeVerifyResp(false, "INVALID_OR_EXPIRED", "邮箱验证码错误或已过期"));
         when(authModuleClient.verifyAndConsumeEmailCode(new InternalEmailCodeVerifyReq("admin@163.com", "654321")))
@@ -135,5 +136,41 @@ class UsersServiceProfileTest {
 
         verify(mapper).updateEmail(1L, "admin@163.com");
         assertEquals("admin@163.com", vo.getEmail());
+    }
+
+    @Test
+    @DisplayName("updateEmail 影响行数为 0 或回读未落库时拒绝伪造成功")
+    void rejectsWhenUpdateEmailDoesNotPersistToDatabase() {
+        UsersServiceImpl service = createService();
+        UserProfileRow existing = new UserProfileRow();
+        existing.setUserId(10L);
+        existing.setUsername("test918");
+        existing.setRoleId("1");
+        existing.setStatus(1);
+
+        when(mapper.selectProfileById(10L)).thenReturn(existing);
+        when(mapper.countEmailOwnedByOther("real@qq.com", 10L)).thenReturn(0L);
+        when(authModuleClient.verifyAndConsumeEmailCode(new InternalEmailCodeVerifyReq("real@qq.com", "123456")))
+                .thenReturn(new InternalEmailCodeVerifyResp(true, "OK", "验证通过"));
+        when(mapper.updateEmail(10L, "real@qq.com")).thenReturn(0);
+
+        UserEmailBindReq req = new UserEmailBindReq();
+        req.setEmail("real@qq.com");
+        req.setEmailCode("123456");
+
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class, () -> service.bindEmail(10L, "test918", req));
+        assertTrue(ex.getMessage().contains("写入数据库失败"));
+
+        when(mapper.updateEmail(10L, "real@qq.com")).thenReturn(1);
+        UserProfileRow stale = new UserProfileRow();
+        stale.setUserId(10L);
+        stale.setUsername("test918");
+        stale.setEmail(null);
+        when(mapper.selectProfileById(10L)).thenReturn(existing, stale);
+
+        IllegalArgumentException verifyEx = assertThrows(
+                IllegalArgumentException.class, () -> service.bindEmail(10L, "test918", req));
+        assertTrue(verifyEx.getMessage().contains("校验失败"));
     }
 }

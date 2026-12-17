@@ -47,19 +47,30 @@ spring:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:}
+    hikari:
+      # 默认 profile 也给一份连接池配置：以前这里空着，走 HikariCP 内置默认（最大 10、连接超时 30s），
+      # 本地卡顿排查时「等连接」和「查得慢」分不开。prod profile 有自己更收敛的一份。
+      minimum-idle: 2
+      maximum-pool-size: ${DB_POOL_MAX:10}
+      idle-timeout: 180000
+      max-lifetime: 600000
+      connection-timeout: 10000
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       database: 1
-      timeout: 5000ms
+      # 1000ms 而不是 5000ms：缓存是加速手段，不该在 Redis 抖动时把刷题接口拖成 5 秒。
+      # 所有缓存读写都有 try-catch 降级查库，1 秒超时足够让降级及时发生。
+      timeout: ${REDIS_TIMEOUT:1000ms}
       lettuce:
         pool:
-          max-active: 8
-          max-wait: -1ms
-          max-idle: 8
-          min-idle: 0
+          max-active: ${REDIS_POOL_MAX:16}
+          # 拿不到连接最多等 1 秒就放弃走降级，不能用 -1（无限等）
+          max-wait: 1000ms
+          max-idle: 16
+          min-idle: 2
 
 
 practice:
@@ -68,6 +79,23 @@ practice:
   exam:
     # 超时宽限秒数（spec 8）：只有 ExamDeadline 读它，start/draft/submit 三个入口共用同一次判据
     grace-seconds: 60
+  cache:
+    # 总开关。关掉后所有缓存读写直接返回「未命中」，行为与改造前完全一致，
+    # 用于线上出问题时一行配置止血，不必回滚代码。
+    enabled: ${PRACTICE_CACHE_ENABLED:true}
+    # 题目本体（题干+选项）：几乎不变，给足 1 小时。写路径会主动删 key，TTL 只是兜底。
+    question-ttl-seconds: 3600
+    # 科目行：比题目更容易被改名/停用，30 分钟。
+    subject-ttl-seconds: 1800
+    # 共享审核状态：决定「别人能不能看到这个科目」，且审核动作随时发生，给最短的 5 分钟。
+    share-ttl-seconds: 300
+    # 科目启用题目数：增删题/上下架都会变，10 分钟。
+    count-ttl-seconds: 600
+    # 空值标记的存活时间：挡穿透，但不能让「题目刚被创建」这种正常情况被缓存住太久。
+    null-ttl-seconds: 60
+    # 互斥重建锁的持有时间。超过这个时间说明重建线程已经死了，放行让下一个请求重建，
+    # 宁可短暂击穿也不让锁永久卡死读取。
+    lock-ttl-millis: 3000
 
 oj:
   sandbox:
@@ -87,5 +115,9 @@ mybatis-plus:
   type-aliases-package: org.leon.practicemodule.pojo
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 默认关掉 SQL 打印。原来是 StdOutImpl：刷一次「下一题」6~9 条 SQL 全部同步写 stdout，
+    # 日志 I/O 比查询本身还贵，这是本地「感觉有点卡」的头号嫌疑。
+    # 需要看 SQL 时用 -Dmybatis-plus.configuration.log-impl=org.apache.ibatis.logging.stdout.StdOutImpl 临时打开，
+    # 或直接看 logging.level.org.leon.practicemodule.mapper=DEBUG（走异步 logger，不阻塞业务线程）。
+    log-impl: ${MYBATIS_LOG_IMPL:org.apache.ibatis.logging.nologging.NoLoggingImpl}
 

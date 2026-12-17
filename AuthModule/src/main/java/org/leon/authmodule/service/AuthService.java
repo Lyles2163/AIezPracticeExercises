@@ -3,6 +3,7 @@ package org.leon.authmodule.service;
 import com.baomidou.mybatisplus.spring.service.IService;
 import org.leon.authmodule.pojo.LoginRequest;
 import org.leon.authmodule.pojo.RegisterRequest;
+import org.leon.authmodule.pojo.ResetPasswordRequest;
 import org.leon.authmodule.pojo.Result;
 import org.leon.authmodule.pojo.Users;
 
@@ -26,4 +27,7 @@ public interface AuthService extends IService<Users> {
     Map<String, Object> issueLogin(Users users, String clientIp);
 
     Result logout(String token);
+
+    /** 通过绑定邮箱 + 6 位邮箱验证码重置密码，成功后使旧会话失效 */
+    Result resetPasswordByEmail(ResetPasswordRequest request);
 }

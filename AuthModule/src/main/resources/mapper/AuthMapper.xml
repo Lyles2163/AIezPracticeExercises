@@ -9,6 +9,7 @@
         <id property="id" column="id" />
         <result property="username" column="username" />
         <result property="password_hash" column="password_hash" />
+        <result property="status" column="status" />
         <result property="phone" column="phone" />
         <result property="email" column="email" />
     </resultMap>
@@ -32,9 +33,20 @@
         select * from users_dev where id = #{userId}
     </select>
 
+    <select id="selectByEmail" resultMap="UserResultMap">
+        SELECT * FROM users_dev WHERE email = #{email} LIMIT 1
+    </select>
+
     <select id="countByEmail" resultType="long">
         SELECT COUNT(*) FROM users_dev WHERE email = #{email}
     </select>
+
+    <update id="updatePasswordById">
+        UPDATE users_dev
+        SET password_hash = #{encodedPassword},
+            updated_at = NOW()
+        WHERE id = #{userId}
+    </update>
 
     <update id="updateLastLogin">
         UPDATE users_dev

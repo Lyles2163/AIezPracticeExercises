@@ -49,4 +49,26 @@ class Smtp163EmailSenderTest {
         assertEquals("【EZ-Up】注册邮箱验证码", mimeMessage.getSubject());
         assertTrue(Smtp163EmailSender.buildHtmlBody("EZ-Up", "904218", 5).contains("904218"));
     }
+
+    @Test
+    @DisplayName("构造重置密码验证码邮件：专用标题与正文包含 6 位验证码")
+    void buildsAndSendsPasswordResetMimeMessage() throws Exception {
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        MimeMessage mimeMessage = new MimeMessage(Session.getInstance(new Properties()));
+        when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
+
+        EmailCodeProperties props = new EmailCodeProperties();
+        props.setFromName("EZ-Up");
+        Smtp163EmailSender sender = new Smtp163EmailSender(mailSender, props, "sender163@163.com", "auth-code");
+
+        sender.sendPasswordResetCode("receiver@qq.com", "531975", 5);
+
+        verify(mailSender).send(mimeMessage);
+        assertTrue(mimeMessage.getFrom()[0].toString().contains("sender163@163.com"));
+        assertEquals("receiver@qq.com", mimeMessage.getAllRecipients()[0].toString());
+        assertEquals("【EZ-Up】重置密码邮箱验证码", mimeMessage.getSubject());
+        String html = Smtp163EmailSender.buildPasswordResetHtmlBody("EZ-Up", "531975", 5);
+        assertTrue(html.contains("531975"));
+        assertTrue(html.contains("重置"));
+    }
 }

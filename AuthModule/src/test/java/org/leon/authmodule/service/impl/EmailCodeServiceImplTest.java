@@ -222,4 +222,74 @@ class EmailCodeServiceImplTest {
         assertTrue(service.consumeCode(email, "888999"));
         assertFalse(service.consumeCode(email, "888999"));
     }
+
+    @Test
+    @DisplayName("重置密码发码：未绑定账号的邮箱直接拒绝，不发信")
+    void resetCodeRejectsUnregisteredEmail() {
+        when(authMapper.countByEmail("nobody@163.com")).thenReturn(0L);
+
+        Result result = service.sendPasswordResetCode("nobody@163.com", "127.0.0.1");
+
+        assertEquals(0, result.getCode());
+        assertEquals("该邮箱未绑定任何账号", result.getMsg());
+        verify(emailSender, never()).sendPasswordResetCode(anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("重置密码发码：已绑定邮箱走独立 Redis 命名空间并发送专用重置邮件")
+    void resetCodeUsesIsolatedRedisNamespace() {
+        String email = "bound@qq.com";
+        String dailyKey = AuthCacheKeys.emailResetDailyKey(LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE), email);
+        String ipKey = AuthCacheKeys.emailIpLimitKey("9.8.7.6");
+        String sendingKey = AuthCacheKeys.emailResetSendingLockKey(email);
+
+        when(authMapper.countByEmail(email)).thenReturn(1L);
+        when(redisTemplate.getExpire(AuthCacheKeys.emailResetLimitKey(email), TimeUnit.SECONDS)).thenReturn(-2L);
+        when(redisTemplate.hasKey(AuthCacheKeys.emailResetLimitKey(email))).thenReturn(false);
+        when(valueOps.get(dailyKey)).thenReturn(null);
+        when(valueOps.get(ipKey)).thenReturn(null);
+        when(valueOps.setIfAbsent(eq(sendingKey), eq("1"), any(Duration.class))).thenReturn(true);
+        when(valueOps.increment(dailyKey)).thenReturn(1L);
+        when(valueOps.increment(ipKey)).thenReturn(1L);
+
+        Result result = service.sendPasswordResetCode("  Bound@QQ.COM ", "9.8.7.6");
+
+        assertEquals(1, result.getCode());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) result.getData();
+        assertEquals(60, data.get("cooldownSeconds"));
+        assertEquals(300, data.get("expireSeconds"));
+
+        ArgumentCaptor<String> codeCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailSender).sendPasswordResetCode(eq(email), codeCaptor.capture(), eq(5));
+        String sentCode = codeCaptor.getValue();
+        assertTrue(sentCode.matches("^\\d{6}$"));
+
+        verify(valueOps).set(AuthCacheKeys.emailResetCodeKey(email), sentCode, Duration.ofSeconds(300));
+        verify(valueOps).set(AuthCacheKeys.emailResetLimitKey(email), "1", Duration.ofSeconds(60));
+        verify(valueOps, never()).set(eq(AuthCacheKeys.emailCodeKey(email)), anyString(), any(Duration.class));
+        verify(redisTemplate).delete(sendingKey);
+    }
+
+    @Test
+    @DisplayName("重置密码验证码校验与消费与注册验证码严格隔离，连续错 5 次作废")
+    void resetCodeVerifiesConsumesAndInvalidatesIndependently() {
+        String email = "reset@163.com";
+        String resetCodeKey = AuthCacheKeys.emailResetCodeKey(email);
+        String resetFailKey = AuthCacheKeys.emailResetFailKey(email);
+
+        when(valueOps.get(resetCodeKey)).thenReturn("246810");
+        when(valueOps.increment(resetFailKey)).thenReturn(5L);
+
+        assertEquals(EmailCodeService.VerifyResult.TOO_MANY_ATTEMPTS,
+                service.verifyPasswordResetCode(email, "000000"));
+        verify(redisTemplate).delete(resetCodeKey);
+        verify(redisTemplate).delete(resetFailKey);
+
+        when(redisTemplate.delete(resetCodeKey)).thenReturn(true, false);
+        assertEquals(EmailCodeService.VerifyResult.OK,
+                service.verifyPasswordResetCode(" RESET@163.COM ", "246810"));
+        assertTrue(service.consumePasswordResetCode(email, "246810"));
+        assertFalse(service.consumePasswordResetCode(email, "246810"));
+    }
 }
