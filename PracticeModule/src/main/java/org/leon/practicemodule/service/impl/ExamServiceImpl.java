@@ -1,5 +1,7 @@
 package org.leon.practicemodule.service.impl;
 
+import org.leon.practicemodule.cache.CachedQuestion;
+import org.leon.practicemodule.cache.SubjectQuestionBankCache;
 import org.leon.practicemodule.config.PracticeProperties;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
@@ -35,6 +37,7 @@ import org.leon.practicemodule.service.PaperStructure;
 import org.leon.practicemodule.service.PaperStructureParser;
 import org.leon.practicemodule.service.PaperStructureValidator;
 import org.leon.practicemodule.service.PracticePages;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,6 +73,12 @@ public class ExamServiceImpl implements ExamService {
     private final ExamFinalizer finalizer;
     private final PracticeProperties props;
     private final PracticeMasker masker;
+    private SubjectQuestionBankCache bankCache;
+
+    @Autowired(required = false)
+    public void setBankCache(SubjectQuestionBankCache bankCache) {
+        this.bankCache = bankCache;
+    }
 
     /**
      * 九个依赖里有三个（questionMapper / optionMapper / masker）是 {@code exam/question} 带进来的：
@@ -139,20 +148,28 @@ public class ExamServiceImpl implements ExamService {
         PaperStructure structure = PaperStructureParser.parse(paper.getStructureJson());
         PaperStructure.QuestionRef ref = findRef(structure, questionId);   // 不在卷面上 → 40000
 
-        QbQuestion question = questionMapper.selectById(questionId);
-        if (question == null) {
-            throw new PracticeException(PracticeErrorCode.NOT_FOUND, "题目不存在");
+        QuestionVO masked = null;
+        if (bankCache != null) {
+            CachedQuestion cached = bankCache.getQuestionById(questionId);
+            if (cached != null) {
+                masked = cached.toQuestionVO();
+            }
         }
-        if (question.getStatus() == null || question.getStatus() != 1) {
-            throw new PracticeException(PracticeErrorCode.CONFLICT, "题目已下架");
+        if (masked == null) {
+            QbQuestion question = questionMapper.selectById(questionId);
+            if (question == null) {
+                throw new PracticeException(PracticeErrorCode.NOT_FOUND, "题目不存在");
+            }
+            if (question.getStatus() == null || question.getStatus() != 1) {
+                throw new PracticeException(PracticeErrorCode.CONFLICT, "题目已下架");
+            }
+            // 只有选择题需要选项行；判断/填空/简答压根没有选项（段 3 的同一判据）
+            List<QbQuestionOption> options =
+                    question.getType() != null && (question.getType() == 1 || question.getType() == 2)
+                            ? optionMapper.selectDisplayOptions(questionId)   // 既有查询就不选 is_correct
+                            : List.of();
+            masked = masker.toQuestionVO(question, options);
         }
-        // 只有选择题需要选项行；判断/填空/简答压根没有选项（段 3 的同一判据）
-        List<QbQuestionOption> options =
-                question.getType() != null && (question.getType() == 1 || question.getType() == 2)
-                        ? optionMapper.selectDisplayOptions(questionId)   // 既有查询就不选 is_correct
-                        : List.of();
-
-        QuestionVO masked = masker.toQuestionVO(question, options);
         masked.setIndex(ref.index());
         masked.setScore(ref.score());      // QuestionVO 的预留字段，段 3 恒 null，这里第一次填上
 

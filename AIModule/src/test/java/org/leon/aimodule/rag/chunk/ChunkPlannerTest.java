@@ -19,10 +19,19 @@ class ChunkPlannerTest {
     private final TokenCounter tokenCounter = new TokenCounter();
     private final ChunkPlanner planner = new ChunkPlanner(tokenCounter);
 
+    /**
+     * 构造规模相对设计初稿（500 token 预算）的倍数。
+     * BUDGET_TOKENS 后续上调到 1500（提交 5bdb81e，修复 RAG 检索命中），
+     * 用例若仍按 500 token 的文本量构造，就切不出足够的片数。
+     * 断言一律引用 ChunkPlanner 的常量，构造量按预算比例放大，
+     * 预算再调整时这些用例仍能覆盖"必须切窗"的路径，而不是退化为单片直通。
+     */
+    private static final int SCALE = Math.max(1, ChunkPlanner.BUDGET_TOKENS / 500);
+
     @Test
-    @DisplayName("长文按 500 token 预算切分且 seq 连续")
+    @DisplayName("长文按 BUDGET_TOKENS 预算切分且 seq 连续")
     void splitsByBudget() {
-        String paragraph = "快速排序的时间复杂度是 O(n log n)，空间复杂度是 O(log n)。".repeat(60);
+        String paragraph = "快速排序的时间复杂度是 O(n log n)，空间复杂度是 O(log n)。".repeat(60 * SCALE);
         ParsedDoc doc = new ParsedDoc("algo.txt", "算法", List.of(new ParsedPage(1, paragraph)));
 
         List<ChunkDraft> chunks = planner.plan(doc);
@@ -38,7 +47,7 @@ class ChunkPlannerTest {
     @DisplayName("相邻切片有重叠")
     void hasOverlap() {
         StringBuilder text = new StringBuilder();
-        for (int i = 1; i <= 80; i++) {
+        for (int i = 1; i <= 80 * SCALE; i++) {
             text.append("第").append(i).append("段：排序算法的稳定性与时间复杂度分析。\n\n");
         }
         ParsedDoc doc = new ParsedDoc("algo.txt", "算法", List.of(new ParsedPage(1, text.toString())));
@@ -59,7 +68,7 @@ class ChunkPlannerTest {
     void budgetCountsJoinSeparators() {
         String paragraph = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
         StringBuilder text = new StringBuilder();
-        for (int i = 1; i <= 60; i++) {
+        for (int i = 1; i <= 60 * SCALE; i++) {
             text.append(paragraph).append("\n\n");
         }
         ParsedDoc doc = new ParsedDoc("algo.txt", "算法", List.of(new ParsedPage(1, text.toString())));
@@ -74,16 +83,19 @@ class ChunkPlannerTest {
     @Test
     @DisplayName("重叠窗口以空白开头时 strip 后仍不超预算")
     void overlapTailLeadingWhitespaceStillWithinBudget() {
+        // "differ" 放在距段落尾部约 OVERLAP_TOKENS 个词处，让重叠尾巴正好以 " differ" 开头；
+        // 后一段长度取预算减去重叠窗口，使 strip 后多出的 token 恰好构成预算边界。
         List<String> first = new ArrayList<>();
-        for (int i = 0; i < 380; i++) {
+        for (int i = 0; i < 380 * SCALE; i++) {
             first.add("the");
         }
         first.add("differ");
-        for (int i = 0; i < 59; i++) {
+        for (int i = 0; i < ChunkPlanner.OVERLAP_TOKENS; i++) {
             first.add("the");
         }
         String paragraphA = String.join(" ", first);
-        String paragraphC = String.join(" ", Collections.nCopies(439, "the"));
+        String paragraphC = String.join(" ", Collections.nCopies(
+                ChunkPlanner.BUDGET_TOKENS - ChunkPlanner.OVERLAP_TOKENS - 2, "the"));
         ParsedDoc doc = new ParsedDoc("boundary.txt", "边界",
                 List.of(new ParsedPage(1, paragraphA + "\n\n" + paragraphC)));
 
@@ -100,11 +112,11 @@ class ChunkPlannerTest {
     @DisplayName("硬切片以空白开头时 strip 后仍不超预算")
     void hardSplitPieceLeadingWhitespaceWithinBudget() {
         List<String> words = new ArrayList<>();
-        for (int i = 0; i < 500; i++) {
+        for (int i = 0; i < ChunkPlanner.BUDGET_TOKENS; i++) {
             words.add("the");
         }
         words.add("differ");
-        for (int i = 0; i < 499; i++) {
+        for (int i = 0; i < ChunkPlanner.BUDGET_TOKENS - 1; i++) {
             words.add("the");
         }
         ParsedDoc doc = new ParsedDoc("hard-split.txt", "硬切",
@@ -123,12 +135,12 @@ class ChunkPlannerTest {
     @DisplayName("句子片段以空白开头时 strip 后仍不超预算")
     void sentencePieceLeadingWhitespaceWithinBudget() {
         StringBuilder paragraph = new StringBuilder();
-        for (int i = 0; i < 450; i++) {
+        for (int i = 0; i < ChunkPlanner.BUDGET_TOKENS - 50; i++) {
             paragraph.append("the ");
         }
         paragraph.append("。");
         paragraph.append(" differ");
-        for (int i = 0; i < 499; i++) {
+        for (int i = 0; i < ChunkPlanner.BUDGET_TOKENS - 1; i++) {
             paragraph.append(" the");
         }
         ParsedDoc doc = new ParsedDoc("sentence-piece.txt", "句切",
@@ -146,7 +158,7 @@ class ChunkPlannerTest {
     @Test
     @DisplayName("单段超预算时按句号切开")
     void splitsOversizedParagraph() {
-        String paragraph = "这是一个很长的句子。".repeat(200);
+        String paragraph = "这是一个很长的句子。".repeat(200 * SCALE);
         ParsedDoc doc = new ParsedDoc("a.txt", "标题", List.of(new ParsedPage(1, paragraph)));
 
         List<ChunkDraft> chunks = planner.plan(doc);
@@ -158,8 +170,8 @@ class ChunkPlannerTest {
     @Test
     @DisplayName("页码取切片起始段落所在页")
     void keepsPageNumber() {
-        String page1 = "第一页内容。".repeat(80);
-        String page2 = "第二页内容。".repeat(80);
+        String page1 = "第一页内容。".repeat(80 * SCALE);
+        String page2 = "第二页内容。".repeat(80 * SCALE);
         ParsedDoc doc = new ParsedDoc("book.pdf", "教材", List.of(
                 new ParsedPage(1, page1), new ParsedPage(2, page2)));
 
@@ -193,7 +205,7 @@ class ChunkPlannerTest {
     @Test
     @DisplayName("中英混排仍遵守预算")
     void mixedLanguage() {
-        String text = ("Quick sort average time is O(n log n). 快速排序平均时间复杂度是 O(nlogn)。").repeat(80);
+        String text = ("Quick sort average time is O(n log n). 快速排序平均时间复杂度是 O(nlogn)。").repeat(80 * SCALE);
         ParsedDoc doc = new ParsedDoc("mixed.txt", "混排", List.of(new ParsedPage(1, text)));
 
         List<ChunkDraft> chunks = planner.plan(doc);

@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.leon.practicemodule.pojo.QbUserSubjectStat;
 
 import java.util.Collection;
@@ -36,4 +37,10 @@ public interface QbUserSubjectStatMapper extends BaseMapper<QbUserSubjectStat> {
     @Select("SELECT id, user_id, subject_id, total_count, correct_count, wrong_count, last_answer_at, created_at, updated_at "
             + "FROM qb_user_subject_stat WHERE user_id = #{userId} AND subject_id = #{subjectId}")
     QbUserSubjectStat selectByUserAndSubject(@Param("userId") Long userId, @Param("subjectId") Long subjectId);
+
+    /** 重置当前用户在该科目的练习统计（保留行，计数归零、最近作答时间置空） */
+    @Update("UPDATE qb_user_subject_stat "
+            + "SET total_count = 0, correct_count = 0, wrong_count = 0, last_answer_at = NULL, updated_at = NOW() "
+            + "WHERE user_id = #{userId} AND subject_id = #{subjectId}")
+    int resetSubjectStat(@Param("userId") Long userId, @Param("subjectId") Long subjectId);
 }

@@ -1,5 +1,8 @@
 package org.leon.aimodule.rag.web;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import org.leon.aimodule.cache.AiCacheKeys;
+import org.leon.aimodule.cache.AiReadCache;
 import org.leon.aimodule.rag.entity.RagChunk;
 import org.leon.aimodule.rag.entity.RagDocument;
 import org.leon.aimodule.rag.exception.RagException;
@@ -8,6 +11,7 @@ import org.leon.aimodule.rag.ingest.IngestCommand;
 import org.leon.aimodule.rag.ingest.RagDocumentQueryService;
 import org.leon.aimodule.rag.ingest.RagDocumentService;
 import org.leon.commonjwt.pojo.Result;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,6 +41,17 @@ public class RagDocumentController {
     private final RagDocumentService service;
     private final RagDocumentQueryService query;
     private final RagAdminGuard adminGuard;
+
+    @Autowired(required = false)
+    private AiReadCache cache;
+
+    private static final TypeReference<List<DocumentVo>> DOC_LIST_TYPE = new TypeReference<>() {};
+
+    private void evictDocs() {
+        if (cache != null) {
+            cache.evictPrefix(AiCacheKeys.AI_KB_DOCS);
+        }
+    }
 
     public RagDocumentController(RagDocumentService service, RagDocumentQueryService query,
                                  RagAdminGuard adminGuard) {
@@ -74,7 +89,9 @@ public class RagDocumentController {
 
         IngestCommand cmd = new IngestCommand(file.getOriginalFilename(), file.getContentType(),
                 title, book, scope, owner, subjectId, file.getBytes());
-        return Result.success(DocumentVo.of(service.ingest(cmd)));
+        DocumentVo vo = DocumentVo.of(service.ingest(cmd));
+        evictDocs();
+        return Result.success(vo);
     }
 
     /** 文档列表：官方库全部 + 本人个人库。beforeId 是上一页最后一条的 id */
@@ -83,8 +100,22 @@ public class RagDocumentController {
                                          @RequestParam(value = "status", required = false) String status,
                                          @RequestParam(value = "beforeId", required = false) Long beforeId,
                                          @RequestParam(value = "limit", defaultValue = "20") int limit) {
-        return Result.success(query.list(userName, status, beforeId, limit).stream()
-                .map(DocumentVo::of).toList());
+        // 官方库对所有人可见，key 需带筛选参数但不带 user（官方部分共享）
+        String suffix = "list:" + (status == null ? "-" : status) + ":"
+                + (beforeId == null ? "-" : beforeId) + ":" + limit + ":u" + (userName == null ? "-" : userName);
+        String key = cache == null ? null : AiCacheKeys.kbDocs(suffix);
+        if (key != null) {
+            List<DocumentVo> cached = cache.get(key, DOC_LIST_TYPE);
+            if (cached != null) {
+                return Result.success(cached);
+            }
+        }
+        List<DocumentVo> result = query.list(userName, status, beforeId, limit).stream()
+                .map(DocumentVo::of).toList();
+        if (key != null) {
+            cache.set(key, result, AiCacheKeys.LIST_TTL);
+        }
+        return Result.success(result);
     }
 
     @GetMapping("/{id}")
@@ -108,7 +139,9 @@ public class RagDocumentController {
     @PostMapping("/{id}/reindex")
     public Result<DocumentVo> reindex(@RequestHeader("X-User-Name") String userName, @PathVariable Long id) {
         query.requireOwned(id, userName);
-        return Result.success(DocumentVo.of(service.reindex(id)));
+        DocumentVo vo = DocumentVo.of(service.reindex(id));
+        evictDocs();
+        return Result.success(vo);
     }
 
     /**
@@ -120,12 +153,15 @@ public class RagDocumentController {
     @PostMapping("/{id}/reindex/force")
     public Result<DocumentVo> forceReindex(@RequestHeader("X-User-Name") String userName, @PathVariable Long id) {
         query.requireOwned(id, userName);
-        return Result.success(DocumentVo.of(service.forceReindex(id)));
+        DocumentVo vo = DocumentVo.of(service.forceReindex(id));
+        evictDocs();
+        return Result.success(vo);
     }
 
     @DeleteMapping("/{id}")
     public Result<Void> delete(@RequestHeader("X-User-Name") String userName, @PathVariable Long id) {
         service.delete(id, userName);
+        evictDocs();
         return Result.success();
     }
 

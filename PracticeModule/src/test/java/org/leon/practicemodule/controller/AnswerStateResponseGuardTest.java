@@ -26,6 +26,8 @@ import org.leon.practicemodule.pojo.QbPaper;
 import org.leon.practicemodule.pojo.QbQuestion;
 import org.leon.practicemodule.pojo.QbQuestionOption;
 import org.leon.practicemodule.pojo.QbSubject;
+import org.leon.practicemodule.cache.FakePracticeCache;
+import org.leon.practicemodule.cache.SubjectQuestionBankCache;
 import org.leon.practicemodule.config.PracticeProperties;
 import org.leon.practicemodule.service.AnswerGrader;
 import org.leon.practicemodule.service.ExamBriefs;
@@ -196,6 +198,81 @@ class AnswerStateResponseGuardTest {
         assertNoAnswerFields(json, "\"favorited\"");
         assertTrue(json.contains("\"answerStatus\":0"), "未作答的题该显式给 0：" + json);
         assertTrue(json.contains("\"index\":1"), "答题卡序号没进响应：" + json);
+    }
+
+    @Test
+    @DisplayName("question/batch 的响应体干净（即使底层缓存存了答案与解析，出网也绝不泄漏）")
+    void questionBatchAndCachedEndpointsNeverLeakAnswers() throws Exception {
+        // 1) 无缓存回源路径：batch 响应干净
+        when(questionMapper.countEnabledBySubject(1L)).thenReturn(1L);
+        when(questionMapper.selectEnabledStudyPage(eq(1L), anyLong(), anyLong()))
+                .thenReturn(List.of(rawQuestion(1L)));
+        QbQuestionOption optA = option("A", "选项甲", 1);
+        optA.setQuestionId(1L);
+        QbQuestionOption optB = option("B", "选项乙", 0);
+        optB.setQuestionId(1L);
+        when(optionMapper.selectDisplayOptionsByQuestions(List.of(1L))).thenReturn(List.of(optA, optB));
+        when(recordMapper.selectLatestByQuestions(eq(10L), any()))
+                .thenReturn(List.of(new LatestAnswerRow(22L, 1L, "\"我的作答\"", -1, 1)));
+
+        String batchJson = body(get("/practice/question/batch?subjectId=1&pageNum=1&pageSize=50"));
+        assertNoAnswerFields(batchJson, "\"题干甲\"");
+        assertTrue(batchJson.contains("\"选项甲\""));
+        assertTrue(batchJson.contains("\"pendingRecordId\":22"));
+
+        // 2) 开启整科 Redis 缓存（Redis Hash 内确实含 ANSWER_SENTINEL 与 ANALYSIS_SENTINEL）：
+        //    batch / current / exam/question 三个答题态接口的真实 HTTP 字节仍必须零泄漏
+        FakePracticeCache fakeCache = new FakePracticeCache();
+        PracticeMasker realMasker = new PracticeMasker();
+        SubjectQuestionBankCache bankCache = new SubjectQuestionBankCache(
+                fakeCache, questionMapper, optionMapper, subjectMapper, null, realMasker);
+        when(questionMapper.selectEnabledBySubject(1L)).thenReturn(List.of(rawQuestion(1L)));
+
+        UserIdentityService identity = mock(UserIdentityService.class);
+        when(identity.resolveUserId("alice")).thenReturn(10L);
+        when(identity.resolveUserIdFromHeader(10L)).thenReturn(10L);
+
+        QuestionReadServiceImpl cachedRead = new QuestionReadServiceImpl(
+                questionMapper, recordMapper, favoriteMapper, subjectMapper,
+                wrongMapper, optionMapper, realMasker);
+        cachedRead.setBankCache(bankCache);
+
+        ExamBriefs examBriefs = new ExamBriefs(questionMapper, optionMapper);
+        ExamServiceImpl cachedExam = new ExamServiceImpl(
+                paperMapper, attemptMapper, recordMapper, questionMapper, optionMapper,
+                examBriefs, new ExamFinalizer(attemptMapper, recordMapper, wrongMapper, examBriefs, new AnswerGrader()),
+                new PracticeProperties(), realMasker);
+        cachedExam.setBankCache(bankCache);
+        when(paperMapper.selectById(8L)).thenReturn(ExamFixtures.paperP1());
+        when(attemptMapper.selectById(500L))
+                .thenReturn(ExamFixtures.draftAttempt(10L, 8L, "{\"1\":\"A\"}"));
+
+        MockMvc cachedMvc = MockMvcBuilders
+                .standaloneSetup(new PracticeQuestionController(cachedRead, identity),
+                        new PracticeExamController(cachedExam, identity))
+                .setControllerAdvice(new PracticeExceptionHandler())
+                .build();
+
+        String cachedBatchJson = body(cachedMvc.perform(
+                        MockMvcRequestBuilders.get("/practice/question/batch?subjectId=1")
+                                .header("X-User-Id", "10"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn());
+        assertNoAnswerFields(cachedBatchJson, "\"题干甲\"");
+
+        String cachedCurrentJson = body(cachedMvc.perform(
+                        MockMvcRequestBuilders.get("/practice/question/current?questionId=1")
+                                .header("X-User-Id", "10"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn());
+        assertNoAnswerFields(cachedCurrentJson, "\"题干甲\"");
+
+        String cachedExamJson = body(cachedMvc.perform(
+                        MockMvcRequestBuilders.get("/practice/exam/question?attemptId=500&questionId=1")
+                                .header("X-User-Name", "alice"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn());
+        assertNoAnswerFields(cachedExamJson, "\"选项甲\"");
     }
 
     @Test

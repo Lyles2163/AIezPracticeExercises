@@ -4,15 +4,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.QbQuestionMapper;
 import org.leon.practicemodule.mapper.QbQuestionOptionMapper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
 import org.leon.practicemodule.mapper.QbUserAnswerRecordMapper;
+import org.leon.practicemodule.mapper.QbUserSubjectResetMapper;
 import org.leon.practicemodule.mapper.QbUserSubjectStatMapper;
 import org.leon.practicemodule.mapper.QbUserWrongMapper;
 import org.leon.practicemodule.pojo.AnswerSubmitReq;
+import org.leon.practicemodule.pojo.PracticeResetReq;
 import org.leon.practicemodule.pojo.QbQuestion;
 import org.leon.practicemodule.pojo.QbSubject;
 import org.leon.practicemodule.pojo.QbUserAnswerRecord;
@@ -20,6 +23,7 @@ import org.leon.practicemodule.pojo.QbUserSubjectStat;
 import org.leon.practicemodule.pojo.QbUserWrong;
 import org.leon.practicemodule.pojo.SelfJudgeReq;
 import org.leon.practicemodule.pojo.vo.AnswerSubmitVO;
+import org.leon.practicemodule.pojo.vo.PracticeResetVO;
 import org.leon.practicemodule.pojo.vo.SelfJudgeVO;
 import org.leon.practicemodule.service.impl.AnswerServiceImpl;
 
@@ -446,5 +450,79 @@ class AnswerServiceTest {
         assertEquals(PracticeErrorCode.BAD_REQUEST, e.errorCode());
         verify(recordMapper, never()).insert(any(QbUserAnswerRecord.class));
         verifyNoInteractions(wrongMapper, statMapper);
+    }
+
+    @Test
+    @DisplayName("重置刷题进度：推进水位、归零统计、失效缓存，保留作答流水与错题本")
+    void resetSubjectProgressAdvancesWatermarkAndZeroesStat() {
+        QbUserSubjectResetMapper resetMapper = mock(QbUserSubjectResetMapper.class);
+        CacheInvalidator invalidator = mock(CacheInvalidator.class);
+        service.setResetMapper(resetMapper);
+        service.setCacheInvalidator(invalidator);
+
+        when(recordMapper.selectMaxIdByUserAndSubject(USER, 1L)).thenReturn(128L);
+        when(resetMapper.selectResetRow(USER, 1L))
+                .thenReturn(new QbUserSubjectResetMapper.SubjectResetRow(128L, 2));
+
+        PracticeResetReq req = new PracticeResetReq();
+        req.setSubjectId(1L);
+        PracticeResetVO vo = service.resetSubjectProgress(USER, req);
+
+        assertEquals(1L, vo.getSubjectId());
+        assertEquals(128L, vo.getResetAfterRecordId());
+        assertEquals(2, vo.getResetCount());
+        assertEquals(0, vo.getStatDelta().getTotal());
+        assertEquals(0, vo.getStatDelta().getCorrect());
+        assertEquals(0, vo.getStatDelta().getWrong());
+        assertEquals(0.0, vo.getStatDelta().getAccuracy());
+
+        verify(resetMapper).upsertWatermark(USER, 1L, 128L);
+        verify(statMapper).resetSubjectStat(USER, 1L);
+        verify(invalidator).onUserActivityChanged(USER);
+        verifyNoInteractions(wrongMapper);
+        verify(recordMapper, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("重置刷题进度：缺少或非法 subjectId 返回 40000")
+    void resetSubjectProgressRejectsInvalidSubjectId() {
+        PracticeException missing = assertThrows(PracticeException.class,
+                () -> service.resetSubjectProgress(USER, null));
+        assertEquals(PracticeErrorCode.BAD_REQUEST, missing.errorCode());
+
+        PracticeResetReq zero = new PracticeResetReq();
+        zero.setSubjectId(0L);
+        PracticeException bad = assertThrows(PracticeException.class,
+                () -> service.resetSubjectProgress(USER, zero));
+        assertEquals(PracticeErrorCode.BAD_REQUEST, bad.errorCode());
+        verifyNoInteractions(statMapper);
+    }
+
+    @Test
+    @DisplayName("重置刷题进度：不可见/不存在科目返回 40400 或 40300")
+    void resetSubjectProgressChecksSubjectVisibility() {
+        QbUserSubjectResetMapper resetMapper = mock(QbUserSubjectResetMapper.class);
+        service.setResetMapper(resetMapper);
+        when(subjectMapper.selectById(99L)).thenReturn(null);
+
+        PracticeResetReq req = new PracticeResetReq();
+        req.setSubjectId(99L);
+        PracticeException notFound = assertThrows(PracticeException.class,
+                () -> service.resetSubjectProgress(USER, req));
+        assertEquals(PracticeErrorCode.NOT_FOUND, notFound.errorCode());
+
+        QbSubject othersPrivate = new QbSubject();
+        othersPrivate.setId(88L);
+        othersPrivate.setOwnerId(999L);
+        othersPrivate.setSubjectKey("u999_priv");
+        othersPrivate.setStatus(1);
+        when(subjectMapper.selectById(88L)).thenReturn(othersPrivate);
+
+        PracticeResetReq forbiddenReq = new PracticeResetReq();
+        forbiddenReq.setSubjectId(88L);
+        PracticeException forbidden = assertThrows(PracticeException.class,
+                () -> service.resetSubjectProgress(USER, forbiddenReq));
+        assertEquals(PracticeErrorCode.FORBIDDEN, forbidden.errorCode());
+        verifyNoInteractions(resetMapper, statMapper);
     }
 }

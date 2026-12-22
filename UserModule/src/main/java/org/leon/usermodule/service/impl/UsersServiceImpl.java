@@ -2,6 +2,8 @@ package org.leon.usermodule.service.impl;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import org.leon.usermodule.cache.CacheKeys;
+import org.leon.usermodule.cache.ProfileCache;
 import org.leon.usermodule.feign.AuthModuleClient;
 import org.leon.usermodule.mapper.UserProfileExtMapper;
 import org.leon.usermodule.mapper.UserProfileRow;
@@ -50,6 +52,24 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
     @Autowired(required = false)
     private AuthModuleClient authModuleClient;
 
+    /** 可选注入：单测构造的服务没有缓存 bean，行为退化为原样查库 */
+    @Autowired(required = false)
+    private ProfileCache profileCache;
+
+    private String profileKey(Long userId, String username) {
+        return userId != null ? CacheKeys.profile(userId) : CacheKeys.profile(username);
+    }
+
+    private void invalidateProfile(UserProfileRow row) {
+        if (profileCache == null || row == null) {
+            return;
+        }
+        profileCache.evict(CacheKeys.profile(row.getUserId()));
+        if (row.getUsername() != null) {
+            profileCache.evict(CacheKeys.profile(row.getUsername()));
+        }
+    }
+
     @Override
     public List<Users> selectAll() {
         return usersMapper.selectList(null);
@@ -58,6 +78,9 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
     @Override
     public void deleteById(Integer id) {
         usersMapper.deleteById(id);
+        if (profileCache != null && id != null) {
+            profileCache.evict(CacheKeys.profile(id.longValue()));
+        }
     }
 
     @Override
@@ -67,11 +90,23 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
 
     @Override
     public UserMeVO getProfile(Long userId, String username) {
+        String key = profileCache == null || (userId == null && username == null)
+                ? null : profileKey(userId, username);
+        if (key != null) {
+            UserMeVO cached = profileCache.get(key, UserMeVO.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
         UserProfileRow row = findProfileRow(userId, username);
         if (row == null) {
             return null;
         }
-        return toVo(row);
+        UserMeVO vo = toVo(row);
+        if (key != null) {
+            profileCache.set(key, vo, CacheKeys.PROFILE_TTL);
+        }
+        return vo;
     }
 
     @Override
@@ -101,6 +136,7 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
 
         userProfileExtMapper.upsertProfileExt(current.getUserId(), nickname, bio, school, major);
         UserProfileRow refreshed = findProfileRow(current.getUserId(), current.getUsername());
+        invalidateProfile(current);
         return refreshed == null ? toVo(current) : toVo(refreshed);
     }
 
@@ -153,6 +189,7 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
         if (refreshed == null || !email.equalsIgnoreCase(refreshed.getEmail())) {
             throw new IllegalArgumentException("邮箱写入校验失败，请刷新后重试");
         }
+        invalidateProfile(refreshed);
         return toVo(refreshed);
     }
 
@@ -165,6 +202,7 @@ public class UsersServiceImpl extends ServiceImpl<UsersMapper, Users>
         String filename = userAvatarStorage.save(current.getUserId(), file);
         String avatarUrl = "/user/avatar/" + filename;
         userProfileExtMapper.upsertAvatarUrl(current.getUserId(), avatarUrl);
+        invalidateProfile(current);
         return avatarUrl;
     }
 

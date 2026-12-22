@@ -1,5 +1,7 @@
 package org.leon.practicemodule.service.impl;
 
+import org.leon.practicemodule.cache.CacheKeys;
+import org.leon.practicemodule.cache.PracticeCache;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.DailyRecordAggRow;
@@ -48,6 +50,10 @@ public class UserActivityServiceImpl implements UserActivityService {
     private final QbExamAttemptMapper attemptMapper;
     private final Clock clock;
 
+    /** 可选注入：单测构造的服务没有缓存 bean，行为退化为原样查库 */
+    @Autowired(required = false)
+    private PracticeCache cache;
+
     @Autowired
     public UserActivityServiceImpl(QbUserAnswerRecordMapper recordMapper,
                                    OjSubmissionMapper ojMapper,
@@ -77,6 +83,14 @@ public class UserActivityServiceImpl implements UserActivityService {
         int currentYear = today.getYear();
         if (year != null && (year < MIN_SUPPORTED_YEAR || year > currentYear + 1)) {
             throw new PracticeException(PracticeErrorCode.BAD_REQUEST, "年份参数不合法");
+        }
+
+        String cacheKey = userId == null ? null : CacheKeys.activity(userId, year);
+        if (cache != null && cacheKey != null) {
+            UserActivityVO cached = cache.get(cacheKey, UserActivityVO.class);
+            if (cached != null) {
+                return cached;
+            }
         }
 
         LocalDate rangeStart = year == null ? today.minusDays(364) : LocalDate.of(year, 1, 1);
@@ -204,6 +218,9 @@ public class UserActivityServiceImpl implements UserActivityService {
         vo.setAvailableYears(new ArrayList<>(years));
         vo.setSummary(summary);
         vo.setDaily(dailyInRange);
+        if (cache != null && cacheKey != null) {
+            cache.set(cacheKey, vo, CacheKeys.STATS_TTL);
+        }
         return vo;
     }
 

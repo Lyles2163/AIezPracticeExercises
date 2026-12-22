@@ -1,5 +1,6 @@
 package org.leon.practicemodule.service.impl;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.LatestAnswerRow;
@@ -59,6 +60,13 @@ public class WrongBookServiceImpl implements WrongBookService {
         this.shareMapper = shareMapper;
     }
 
+    private CacheInvalidator cacheInvalidator;
+
+    @Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
     @Override
     public PageVO<WrongItemVO> page(Long userId, Long subjectId, Integer status, Long pageNum, Long pageSize) {
         PracticePages.PageParam param = PracticePages.of(pageNum, pageSize);
@@ -101,6 +109,9 @@ public class WrongBookServiceImpl implements WrongBookService {
             throw new PracticeException(PracticeErrorCode.BAD_REQUEST, "请求参数不合法");
         }
         if (wrongMapper.masterIfUnmastered(userId, questionId) == 1) {
+            if (cacheInvalidator != null) {
+                cacheInvalidator.onUserActivityChanged(userId);
+            }
             return true;
         }
         QbUserWrong row = wrongMapper.selectByUserAndQuestion(userId, questionId);

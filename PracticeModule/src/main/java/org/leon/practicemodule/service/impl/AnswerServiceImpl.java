@@ -1,20 +1,26 @@
 package org.leon.practicemodule.service.impl;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
+import org.leon.practicemodule.cache.CachedQuestion;
+import org.leon.practicemodule.cache.SubjectQuestionBankCache;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.QbQuestionMapper;
 import org.leon.practicemodule.mapper.QbQuestionOptionMapper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
 import org.leon.practicemodule.mapper.QbUserAnswerRecordMapper;
+import org.leon.practicemodule.mapper.QbUserSubjectResetMapper;
 import org.leon.practicemodule.mapper.QbUserSubjectStatMapper;
 import org.leon.practicemodule.mapper.QbUserWrongMapper;
 import org.leon.practicemodule.pojo.AnswerSubmitReq;
+import org.leon.practicemodule.pojo.PracticeResetReq;
 import org.leon.practicemodule.pojo.QbQuestion;
 import org.leon.practicemodule.pojo.QbUserAnswerRecord;
 import org.leon.practicemodule.pojo.QbUserSubjectStat;
 import org.leon.practicemodule.pojo.QbUserWrong;
 import org.leon.practicemodule.pojo.SelfJudgeReq;
 import org.leon.practicemodule.pojo.vo.AnswerSubmitVO;
+import org.leon.practicemodule.pojo.vo.PracticeResetVO;
 import org.leon.practicemodule.pojo.vo.SelfJudgeVO;
 import org.leon.practicemodule.pojo.vo.StatDeltaVO;
 import org.leon.practicemodule.service.AnswerGrader;
@@ -48,6 +54,30 @@ public class AnswerServiceImpl implements AnswerService {
     private final QbSubjectMapper subjectMapper;
     private final AnswerGrader grader;
     private final ResourceShareMapper shareMapper;
+    private CacheInvalidator cacheInvalidator;
+    private QbUserSubjectResetMapper resetMapper;
+    private SubjectQuestionBankCache bankCache;
+
+    @Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
+    @Autowired(required = false)
+    public void setResetMapper(QbUserSubjectResetMapper resetMapper) {
+        this.resetMapper = resetMapper;
+    }
+
+    @Autowired(required = false)
+    public void setBankCache(SubjectQuestionBankCache bankCache) {
+        this.bankCache = bankCache;
+    }
+
+    private void invalidateUserActivity(Long userId) {
+        if (cacheInvalidator != null) {
+            cacheInvalidator.onUserActivityChanged(userId);
+        }
+    }
 
     public AnswerServiceImpl(QbQuestionMapper questionMapper,
                              QbQuestionOptionMapper optionMapper,
@@ -82,18 +112,15 @@ public class AnswerServiceImpl implements AnswerService {
     @Transactional
     public AnswerSubmitVO submit(Long userId, AnswerSubmitReq req) {
         validateSubmit(req);
-        QbQuestion question = loadEnabledQuestion(userId, req.getQuestionId(), req.getSubjectId());
+        GradingTarget target = loadGradingTarget(userId, req.getQuestionId(), req.getSubjectId());
 
-        List<String> optionKeys = question.getType() == 1
-                ? optionMapper.selectOptionKeys(question.getId())
-                : List.of();
         AnswerGrader.GradeResult result = grader.grade(
-                question.getType(), question.getAnswerJson(), req.getUserAnswerJson(), optionKeys);
+                target.type(), target.answerJson(), req.getUserAnswerJson(), target.optionKeys());
 
         QbUserAnswerRecord record = new QbUserAnswerRecord();
         record.setUserId(userId);
-        record.setSubjectId(question.getSubjectId());
-        record.setQuestionId(question.getId());
+        record.setSubjectId(target.subjectId());
+        record.setQuestionId(target.questionId());
         record.setUserAnswerJson(req.getUserAnswerJson());
         record.setIsCorrect(result.needSelfJudge() ? PENDING_SELF_JUDGE : (result.correct() ? 1 : 0));
         record.setDurationMs(req.getDurationMs());
@@ -101,19 +128,20 @@ public class AnswerServiceImpl implements AnswerService {
         recordMapper.insert(record);
 
         if (!result.needSelfJudge()) {
-            applyOutcome(userId, question.getSubjectId(), question.getId(), result.correct());
+            applyOutcome(userId, target.subjectId(), target.questionId(), result.correct());
         }
 
-        Outcome outcome = readOutcome(userId, question.getSubjectId(), question.getId());
+        Outcome outcome = readOutcome(userId, target.subjectId(), target.questionId());
         AnswerSubmitVO vo = new AnswerSubmitVO();
         vo.setRecordId(record.getId());
         vo.setIsCorrect(result.needSelfJudge() ? null : result.correct());
-        vo.setCorrectAnswerJson(question.getAnswerJson());
-        vo.setAnalysis(question.getAnalysis());
+        vo.setCorrectAnswerJson(target.answerJson());
+        vo.setAnalysis(target.analysis());
         vo.setNeedSelfJudge(result.needSelfJudge());
         vo.setStatDelta(outcome.statDelta());
         vo.setWrongCount(outcome.wrongCount());
         vo.setWrongMastered(outcome.wrongMastered());
+        invalidateUserActivity(userId);
         return vo;
     }
 
@@ -142,11 +170,21 @@ public class AnswerServiceImpl implements AnswerService {
         if (!record.getSubjectId().equals(req.getSubjectId())) {
             throw badRequest("记录与科目不匹配");
         }
-        QbQuestion question = questionMapper.selectById(req.getQuestionId());
-        if (question == null) {
-            throw notFound("题目不存在");
+        Integer questionType = null;
+        if (bankCache != null) {
+            CachedQuestion cached = bankCache.getQuestionInSubject(record.getSubjectId(), req.getQuestionId());
+            if (cached != null) {
+                questionType = cached.getType();
+            }
         }
-        if (question.getType() == null || question.getType() != 5) {
+        if (questionType == null) {
+            QbQuestion question = questionMapper.selectById(req.getQuestionId());
+            if (question == null) {
+                throw notFound("题目不存在");
+            }
+            questionType = question.getType();
+        }
+        if (questionType == null || questionType != 5) {
             throw badRequest("仅简答题支持自评");
         }
 
@@ -158,6 +196,53 @@ public class AnswerServiceImpl implements AnswerService {
         applyOutcome(userId, record.getSubjectId(), record.getQuestionId(), req.getIsCorrect());
         SelfJudgeVO vo = new SelfJudgeVO();
         vo.setStatDelta(readOutcome(userId, record.getSubjectId(), record.getQuestionId()).statDelta());
+        invalidateUserActivity(userId);
+        return vo;
+    }
+
+    @Override
+    @Transactional
+    public PracticeResetVO resetSubjectProgress(Long userId, PracticeResetReq req) {
+        if (req == null || req.getSubjectId() == null || req.getSubjectId() <= 0) {
+            throw badRequest("请求参数不合法");
+        }
+        Long subjectId = req.getSubjectId();
+        if (bankCache != null) {
+            bankCache.requireVisibleSubject(userId, subjectId);
+        } else {
+            SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, subjectId);
+        }
+        if (resetMapper == null) {
+            throw new IllegalStateException("刷题进度重置组件未就绪");
+        }
+
+        Long rawMaxId = recordMapper.selectMaxIdByUserAndSubject(userId, subjectId);
+        long maxId = rawMaxId == null ? 0L : Math.max(0L, rawMaxId);
+        resetMapper.upsertWatermark(userId, subjectId, maxId);
+        statMapper.resetSubjectStat(userId, subjectId);
+
+        QbUserSubjectResetMapper.SubjectResetRow row = resetMapper.selectResetRow(userId, subjectId);
+        long finalWatermark = (row != null && row.resetAfterRecordId() != null)
+                ? row.resetAfterRecordId() : maxId;
+        int resetCount = (row != null && row.resetCount() != null)
+                ? row.resetCount() : 1;
+
+        StatDeltaVO zero = new StatDeltaVO();
+        zero.setTotal(0);
+        zero.setCorrect(0);
+        zero.setWrong(0);
+        zero.setAccuracy(0.0);
+
+        PracticeResetVO vo = new PracticeResetVO();
+        vo.setSubjectId(subjectId);
+        vo.setResetAfterRecordId(finalWatermark);
+        vo.setResetCount(resetCount);
+        vo.setStatDelta(zero);
+
+        if (cacheInvalidator != null) {
+            cacheInvalidator.onUserSubjectReset(userId, subjectId);
+        }
+        invalidateUserActivity(userId);
         return vo;
     }
 
@@ -205,6 +290,30 @@ public class AnswerServiceImpl implements AnswerService {
         }
     }
 
+    /**
+     * 优先从整科 Redis Hash 获取判分所需字段（零 qb_question / qb_subject / qb_question_option SELECT）；
+     * 未命中时回源 DB 并按既有顺序给出 404/409/400/403 精确错误码。
+     */
+    private GradingTarget loadGradingTarget(Long userId, Long questionId, Long subjectId) {
+        if (bankCache != null) {
+            CachedQuestion cached = bankCache.getQuestionInSubject(subjectId, questionId);
+            if (cached != null) {
+                bankCache.requireVisibleSubject(userId, subjectId);
+                List<String> keys = cached.getType() != null && cached.getType() == 1
+                        ? cached.optionKeys()
+                        : List.of();
+                return new GradingTarget(cached.getQuestionId(), cached.getSubjectId(),
+                        cached.getType(), cached.getAnswerJson(), cached.getAnalysis(), keys);
+            }
+        }
+        QbQuestion question = loadEnabledQuestion(userId, questionId, subjectId);
+        List<String> optionKeys = question.getType() == 1
+                ? optionMapper.selectOptionKeys(question.getId())
+                : List.of();
+        return new GradingTarget(question.getId(), question.getSubjectId(),
+                question.getType(), question.getAnswerJson(), question.getAnalysis(), optionKeys);
+    }
+
     private QbQuestion loadEnabledQuestion(Long userId, Long questionId, Long subjectId) {
         QbQuestion question = questionMapper.selectById(questionId);
         if (question == null) {
@@ -216,7 +325,11 @@ public class AnswerServiceImpl implements AnswerService {
         if (!question.getSubjectId().equals(subjectId)) {
             throw badRequest("题目不属于该科目");
         }
-        SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, question.getSubjectId());
+        if (bankCache != null) {
+            bankCache.requireVisibleSubject(userId, question.getSubjectId());
+        } else {
+            SubjectGuards.requireVisible(subjectMapper, shareMapper, userId, question.getSubjectId());
+        }
         return question;
     }
 
@@ -230,6 +343,11 @@ public class AnswerServiceImpl implements AnswerService {
 
     private static PracticeException notFound(String msg) {
         return new PracticeException(PracticeErrorCode.NOT_FOUND, msg);
+    }
+
+    /** 判分输入中间视图，屏蔽缓存与回源 DB 两种来源的差异 */
+    record GradingTarget(Long questionId, Long subjectId, Integer type,
+                         String answerJson, String analysis, List<String> optionKeys) {
     }
 
     /** 响应组装的中间结果，不用 VO 兼职内部结构 */

@@ -3,6 +3,7 @@ package org.leon.practicemodule.share.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.community.pojo.vo.CommunityVOs;
 import org.leon.practicemodule.community.service.CommunityUserHelper;
 import org.leon.practicemodule.exception.PracticeErrorCode;
@@ -27,6 +28,7 @@ import org.leon.practicemodule.share.pojo.QbResourceShare;
 import org.leon.practicemodule.share.pojo.QbShareReviewLog;
 import org.leon.practicemodule.share.pojo.ShareConstants;
 import org.leon.practicemodule.share.pojo.vo.ShareVOs;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,6 +65,19 @@ public class ShareReviewService {
     private final OjProblemMapper ojProblemMapper;
     private final OjTestcaseMapper ojTestcaseMapper;
     private final CommunityUserHelper userHelper;
+    private CacheInvalidator cacheInvalidator;
+
+    @Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
+    /** 共享状态直接决定科目可见性与题目列表，状态机每次落地都要把这类缓存打掉 */
+    private void invalidateVisibility(String type, Long resourceId) {
+        if (cacheInvalidator != null && ShareConstants.TYPE_SUBJECT.equals(type)) {
+            cacheInvalidator.onSubjectChanged(resourceId);
+        }
+    }
 
     public ShareReviewService(ResourceShareMapper shareMapper,
                               ShareReviewLogMapper logMapper,
@@ -120,6 +135,7 @@ public class ShareReviewService {
         share.setReviewerId(null);
         share.setReviewedAt(null);
         shareMapper.updateById(share);
+        invalidateVisibility(resourceType, resourceId);
         appendLog(resourceType, resourceId, operatorId, ShareConstants.ACTION_AUTO_RESET_ON_EDIT,
                 prev, ShareConstants.STATUS_PRIVATE, trimTo(reason, 500));
         return true;
@@ -191,6 +207,7 @@ public class ShareReviewService {
             shareMapper.updateById(share);
         }
 
+        invalidateVisibility(type, resourceId);
         appendLog(type, resourceId, userId, ShareConstants.ACTION_SUBMIT,
                 prevStatus, ShareConstants.STATUS_PENDING, cleanNote);
         return toStatusVo(share);
@@ -216,6 +233,7 @@ public class ShareReviewService {
         shareMapper.updateById(share);
 
         String msg = ShareConstants.STATUS_APPROVED.equals(prev) ? "作者主动取消全站共享" : "作者撤回共享申请";
+        invalidateVisibility(type, resourceId);
         appendLog(type, resourceId, userId, ShareConstants.ACTION_WITHDRAW,
                 prev, ShareConstants.STATUS_PRIVATE, msg);
         return toStatusVo(share);
@@ -392,6 +410,7 @@ public class ShareReviewService {
         share.setReviewedAt(new Date());
         shareMapper.updateById(share);
 
+        invalidateVisibility(type, resourceId);
         appendLog(type, resourceId, adminUserId, ShareConstants.ACTION_APPROVE,
                 ShareConstants.STATUS_PENDING, ShareConstants.STATUS_APPROVED,
                 cleanNote == null || cleanNote.isBlank() ? "管理员审核通过，已全站共享" : cleanNote);
@@ -423,6 +442,7 @@ public class ShareReviewService {
         share.setReviewedAt(new Date());
         shareMapper.updateById(share);
 
+        invalidateVisibility(type, resourceId);
         appendLog(type, resourceId, adminUserId, ShareConstants.ACTION_REJECT,
                 ShareConstants.STATUS_PENDING, ShareConstants.STATUS_REJECTED, cleanNote);
         return toStatusVo(share);
@@ -453,6 +473,7 @@ public class ShareReviewService {
         share.setReviewedAt(new Date());
         shareMapper.updateById(share);
 
+        invalidateVisibility(type, resourceId);
         appendLog(type, resourceId, adminUserId, ShareConstants.ACTION_FORCE_UNSHARE,
                 ShareConstants.STATUS_APPROVED, ShareConstants.STATUS_REJECTED, cleanNote);
         return toStatusVo(share);

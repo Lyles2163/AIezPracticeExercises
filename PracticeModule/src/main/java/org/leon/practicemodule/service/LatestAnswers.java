@@ -33,6 +33,24 @@ public final class LatestAnswers {
         return map;
     }
 
+    /** 带无损重置水位的最近一次作答查询；afterRecordId <= 0 时退化为原查询保持完全兼容 */
+    public static Map<Long, LatestAnswerRow> byQuestionAfter(QbUserAnswerRecordMapper mapper,
+                                                             Long userId,
+                                                             Collection<Long> ids,
+                                                             long afterRecordId) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        if (afterRecordId <= 0L) {
+            return byQuestion(mapper, userId, ids);
+        }
+        Map<Long, LatestAnswerRow> map = new HashMap<>();
+        for (LatestAnswerRow row : mapper.selectLatestByQuestionsAfter(userId, ids, afterRecordId)) {
+            map.put(row.questionId(), row);
+        }
+        return map;
+    }
+
     /** questionId -> 本科目内位置序号（裁定四）。缺行表示该题已下架，调用方按 null 处理 */
     public static Map<Long, Long> positions(QbQuestionMapper mapper, Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) {

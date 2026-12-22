@@ -6,8 +6,10 @@ import org.leon.commonjwt.pojo.Result;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.pojo.AnswerSubmitReq;
+import org.leon.practicemodule.pojo.PracticeResetReq;
 import org.leon.practicemodule.pojo.SelfJudgeReq;
 import org.leon.practicemodule.pojo.vo.AnswerSubmitVO;
+import org.leon.practicemodule.pojo.vo.PracticeResetVO;
 import org.leon.practicemodule.pojo.vo.SelfJudgeVO;
 import org.leon.practicemodule.pojo.vo.StatDeltaVO;
 import org.leon.practicemodule.service.AnswerService;
@@ -65,5 +67,25 @@ class PracticeAnswerControllerTest {
                 () -> controller.submit("ghost", new AnswerSubmitReq()));
         assertEquals(PracticeErrorCode.IDENTITY_MISSING, e.errorCode());
         verify(answerService, never()).submit(anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("reset：身份换取后交给 Service，结果包 Result")
+    void resetWrapsInResult() {
+        when(identity.resolveUserId("alice")).thenReturn(2L);
+        PracticeResetVO vo = new PracticeResetVO();
+        vo.setSubjectId(3L);
+        vo.setResetAfterRecordId(88L);
+        vo.setResetCount(1);
+        when(answerService.resetSubjectProgress(eq(2L), any())).thenReturn(vo);
+
+        PracticeResetReq req = new PracticeResetReq();
+        req.setSubjectId(3L);
+        Result<PracticeResetVO> r = controller.reset("alice", req);
+
+        assertEquals(1, r.getCode());
+        assertEquals(3L, r.getData().getSubjectId());
+        assertEquals(88L, r.getData().getResetAfterRecordId());
+        assertEquals(1, r.getData().getResetCount());
     }
 }

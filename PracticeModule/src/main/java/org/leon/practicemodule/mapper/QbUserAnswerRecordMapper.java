@@ -39,6 +39,24 @@ public interface QbUserAnswerRecordMapper extends BaseMapper<QbUserAnswerRecord>
     List<LatestAnswerRow> selectLatestByQuestions(@Param("userId") Long userId,
                                                   @Param("ids") Collection<Long> ids);
 
+    /** 刷题水位之后的最近一次作答：与 selectLatestByQuestions 同口径，仅过滤 id > afterRecordId */
+    @Select("<script>SELECT r.id AS recordId, r.question_id AS questionId, "
+            + "r.user_answer_json AS userAnswerJson, r.is_correct AS isCorrect, r.answer_mode AS answerMode "
+            + "FROM qb_user_answer_record r "
+            + "JOIN (SELECT question_id, MAX(id) AS mid FROM qb_user_answer_record "
+            + "WHERE user_id = #{userId} AND id &gt; #{afterRecordId} AND question_id IN "
+            + "<foreach collection='ids' item='i' open='(' separator=',' close=')'>#{i}</foreach> "
+            + "GROUP BY question_id) t ON t.mid = r.id</script>")
+    List<LatestAnswerRow> selectLatestByQuestionsAfter(@Param("userId") Long userId,
+                                                       @Param("ids") Collection<Long> ids,
+                                                       @Param("afterRecordId") Long afterRecordId);
+
+    /** 当前用户在该科目下的最大作答记录 ID（无记录回 0），用作无损重置水位 */
+    @Select("SELECT COALESCE(MAX(id), 0) FROM qb_user_answer_record "
+            + "WHERE user_id = #{userId} AND subject_id = #{subjectId}")
+    Long selectMaxIdByUserAndSubject(@Param("userId") Long userId,
+                                     @Param("subjectId") Long subjectId);
+
     /**
      * 一批 attempt 各自展开出的答题行数（= 终态作答的已答题数，段 4 裁定三的后半边）。
      *

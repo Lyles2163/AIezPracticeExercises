@@ -1,6 +1,9 @@
 package org.leon.practicemodule.community.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.leon.practicemodule.cache.CacheInvalidator;
+import org.leon.practicemodule.cache.CacheKeys;
+import org.leon.practicemodule.cache.PracticeCache;
 import org.leon.practicemodule.community.mapper.CmClassMemberMapper;
 import org.leon.practicemodule.community.mapper.CmClassroomMapper;
 import org.leon.practicemodule.community.mapper.CmPostCommentMapper;
@@ -15,6 +18,7 @@ import org.leon.practicemodule.community.pojo.CommunityRequests;
 import org.leon.practicemodule.community.pojo.vo.CommunityVOs;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +50,18 @@ public class CommunityMomentService {
     private final CmClassroomMapper classroomMapper;
     private final CommunityUserHelper userHelper;
 
+    @Autowired(required = false)
+    private PracticeCache cache;
+
+    @Autowired(required = false)
+    private CacheInvalidator invalidator;
+
+    private void onPostChanged() {
+        if (invalidator != null) {
+            invalidator.onPostChanged();
+        }
+    }
+
     public CommunityMomentService(CmPostMapper postMapper,
                                   CmPostLikeMapper likeMapper,
                                   CmPostCommentMapper commentMapper,
@@ -66,8 +82,29 @@ public class CommunityMomentService {
                                             Long cursorId,
                                             Integer rawLimit) {
         int limit = rawLimit == null ? 15 : Math.max(1, Math.min(rawLimit, 40));
-        String scope = rawScope == null ? "all" : rawScope.trim().toLowerCase(Locale.ROOT);
+        String scopeNorm = rawScope == null ? "all" : rawScope.trim().toLowerCase(Locale.ROOT);
+        // likedByMe / canDelete 是用户维度，key 必须带 userId 与全部筛选参数
+        String key = CacheKeys.postFeed(userId + ":" + scopeNorm + ":"
+                + (classId == null ? "-" : classId) + ":"
+                + (cursorId == null ? "-" : cursorId) + ":" + limit);
+        if (cache != null) {
+            CommunityVOs.PostFeedVO cached = cache.get(key, CommunityVOs.PostFeedVO.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        CommunityVOs.PostFeedVO result = loadFeed(userId, scopeNorm, classId, cursorId, limit);
+        if (cache != null) {
+            cache.set(key, result, CacheKeys.DYNAMIC_TTL);
+        }
+        return result;
+    }
 
+    private CommunityVOs.PostFeedVO loadFeed(Long userId,
+                                             String scope,
+                                             Long classId,
+                                             Long cursorId,
+                                             int limit) {
         List<CmClassMember> myMemberships = memberMapper.selectByUser(userId);
         Map<Long, String> myRoleByClass = new HashMap<>();
         List<Long> myClassIds = new ArrayList<>();
@@ -144,7 +181,9 @@ public class CommunityMomentService {
             CmClassMember m = memberMapper.selectOne(classId, userId);
             if (m != null) myRoles.put(classId, m.getRole());
         }
-        return hydratePosts(List.of(post), userId, myRoles).get(0);
+        CommunityVOs.PostVO vo = hydratePosts(List.of(post), userId, myRoles).get(0);
+        onPostChanged();
+        return vo;
     }
 
     @Transactional
@@ -159,6 +198,7 @@ public class CommunityMomentService {
         likeMapper.deleteByPostId(postId);
         commentMapper.deleteByPostId(postId);
         postMapper.deleteById(postId);
+        onPostChanged();
     }
 
     @Transactional
@@ -200,6 +240,7 @@ public class CommunityMomentService {
         if (post.getLikeCount() == null || post.getLikeCount() != count) {
             post.setLikeCount(count);
         }
+        onPostChanged();
         return new CommunityVOs.LikeToggleVO(postId, liked, count, likerVOs);
     }
 
@@ -243,6 +284,7 @@ public class CommunityMomentService {
                 ? null
                 : briefs.getOrDefault(replyToUserId, CommunityUserHelper.fallbackBrief(replyToUserId)).displayName();
 
+        onPostChanged();
         return new CommunityVOs.PostCommentVO(
                 comment.getId(),
                 postId,
@@ -279,6 +321,7 @@ public class CommunityMomentService {
         if (deleted > 0 && post != null) {
             postMapper.adjustCommentCount(post.getId(), -1);
         }
+        onPostChanged();
     }
 
     private CmPost requireVisiblePost(Long userId, Long postId) {

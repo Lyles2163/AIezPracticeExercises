@@ -1,6 +1,8 @@
 package org.leon.aimodule.chat.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.leon.aimodule.cache.AiCacheKeys;
+import org.leon.aimodule.cache.AiReadCache;
 import org.leon.aimodule.chat.config.ChatProperties;
 import org.leon.aimodule.chat.entity.AiConversation;
 import org.leon.aimodule.chat.exception.ChatRejectException;
@@ -14,6 +16,7 @@ import org.leon.aimodule.chat.web.dto.ConversationVo;
 import org.leon.aimodule.chat.web.dto.CreateConversationRequest;
 import org.leon.aimodule.chat.web.dto.ModelCatalogVo;
 import org.leon.aimodule.chat.web.dto.ModelVo;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +35,9 @@ public class ConversationService {
     private final AiMessageMapper messageMapper;
     private final UserModelCatalogService userModels;
 
+    @Autowired(required = false)
+    private AiReadCache cache;
+
     public ConversationService(ChatProperties props, ModelResolver resolver,
                               AiConversationMapper conversationMapper, AiMessageMapper messageMapper,
                               UserModelCatalogService userModels) {
@@ -43,6 +49,22 @@ public class ConversationService {
     }
 
     public ModelCatalogVo catalog(String userName) {
+        String key = cache == null ? null
+                : AiCacheKeys.models(userName == null || userName.isBlank() ? "anon" : userName);
+        if (key != null) {
+            ModelCatalogVo cached = cache.get(key, ModelCatalogVo.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        ModelCatalogVo result = loadCatalog(userName);
+        if (key != null) {
+            cache.set(key, result, AiCacheKeys.CONFIG_TTL);
+        }
+        return result;
+    }
+
+    private ModelCatalogVo loadCatalog(String userName) {
         List<ModelVo> models = new ArrayList<>(props.getModels().stream()
                 .map(m -> new ModelVo(m.getKey(), m.getName(), m.getTag(),
                         props.thinkingSupported(m.isSupportsThinking())))

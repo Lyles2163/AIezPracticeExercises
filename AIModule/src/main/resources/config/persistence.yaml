@@ -6,13 +6,28 @@ spring:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # 与 AuthModule(db0) / PracticeModule(db1) / UserModule(db2) 分开
+      database: 3
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-wait: 1000ms
+          max-idle: 8
+          min-idle: 0
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
   type-aliases-package: com.example.a.entity
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 同步 IO，排查时临时用 -Dmybatis.configuration.log-impl=...StdOutImpl 覆盖
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 mybatis-plus:
   mapper-locations: classpath:mapper/*.xml

@@ -1,5 +1,8 @@
 package org.leon.practicemodule.community.service;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
+import org.leon.practicemodule.cache.CacheKeys;
+import org.leon.practicemodule.cache.PracticeCache;
 import org.leon.practicemodule.community.mapper.CmClassMemberMapper;
 import org.leon.practicemodule.community.mapper.CmStudySessionMapper;
 import org.leon.practicemodule.community.mapper.CommunityLeaderboardMapper;
@@ -46,6 +49,12 @@ public class CommunityLeaderboardService {
     private final CommunityUserHelper userHelper;
     private final Clock clock;
 
+    @Autowired(required = false)
+    private PracticeCache cache;
+
+    @Autowired(required = false)
+    private CacheInvalidator invalidator;
+
     @Autowired
     public CommunityLeaderboardService(CmClassMemberMapper memberMapper,
                                        CommunityLeaderboardMapper leaderboardMapper,
@@ -70,10 +79,25 @@ public class CommunityLeaderboardService {
                                                           Long classId,
                                                           String rawMetric,
                                                           String rawPeriod) {
+        // 权限校验必须先于缓存，不能让命中缓存绕过成员/私密班判定
         userHelper.requireMember(classId, userId);
+        String metric = normalizeMetric(rawMetric);
+        String period = normalizePeriod(rawPeriod);
+        // isMe / myRank 与当前用户相关，key 带 userId
+        String key = CacheKeys.LEADERBOARD + classId + ":" + metric + ":" + period + ":u" + userId;
+        if (cache != null) {
+            CommunityVOs.LeaderboardVO cached = cache.get(key, CommunityVOs.LeaderboardVO.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
         List<CmClassMember> members = memberMapper.selectByClass(classId);
         if (members == null) members = Collections.emptyList();
-        return buildBoardForMembers(classId, userId, members, rawMetric, rawPeriod);
+        CommunityVOs.LeaderboardVO result = buildBoardForMembers(classId, userId, members, metric, period);
+        if (cache != null) {
+            cache.set(key, result, CacheKeys.STATS_TTL);
+        }
+        return result;
     }
 
     public CommunityVOs.LeaderboardVO buildBoardForMembers(Long classId,
@@ -261,6 +285,10 @@ public class CommunityLeaderboardService {
         session.setTopic(topic == null || topic.isEmpty() ? "专注学习打卡" : topic);
         session.setCreatedAt(Date.from(Instant.now(clock)));
         studySessionMapper.insert(session);
+        if (invalidator != null) {
+            invalidator.onClassChanged(classId);
+            invalidator.onUserActivityChanged(userId);
+        }
 
         return new CommunityVOs.StudyCheckinVO(
                 session.getId(),

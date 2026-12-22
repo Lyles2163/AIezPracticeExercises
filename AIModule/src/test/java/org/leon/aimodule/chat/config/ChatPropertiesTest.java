@@ -96,10 +96,13 @@ class ChatPropertiesTest {
     }
 
     @Test
-    @DisplayName("application.yaml 里的 chat: 段能原样绑出五档，防止 yaml 与前端数组漂移")
-    void bindsFromApplicationYaml() throws IOException {
+    @DisplayName("config/chat.yaml 里的 chat: 段能原样绑出五档，防止 yaml 与前端数组漂移")
+    void bindsFromChatYaml() throws IOException {
+        // application.yaml 已按领域拆分，chat: 段的真实来源是
+        // spring.config.import 引入的 classpath:config/chat.yaml；
+        // 直接加载 application.yaml 只能拿到 import 声明，Binder 会报 "No value bound"。
         StandardEnvironment env = new StandardEnvironment();
-        new YamlPropertySourceLoader().load("application.yaml", new ClassPathResource("application.yaml"))
+        new YamlPropertySourceLoader().load("config/chat.yaml", new ClassPathResource("config/chat.yaml"))
                 .forEach(env.getPropertySources()::addLast);
         ChatProperties p = Binder.get(env).bind("chat", ChatProperties.class).get();
 

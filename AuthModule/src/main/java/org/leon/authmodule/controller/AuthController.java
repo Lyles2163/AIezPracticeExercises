@@ -13,6 +13,7 @@ import org.leon.authmodule.service.AuthService;
 import org.leon.authmodule.service.CaptchaService;
 import org.leon.authmodule.service.EmailCodeService;
 import org.leon.authmodule.service.RegisteredUserCountService;
+import org.leon.authmodule.service.TurnstileVerifyService;
 import org.leon.authmodule.util.IpUtil;
 import org.leon.commonjwt.config.JwtConfig;
 import org.leon.commonjwt.utils.JwtUtil;
@@ -46,6 +47,9 @@ public class AuthController {
 
     @Autowired
     private RegisteredUserCountService registeredUserCountService;
+
+    @Autowired(required = false)
+    private TurnstileVerifyService turnstileVerifyService;
 
     /**
      * 取一张图形验证码。答案只存 Redis，响应里不含明文。
@@ -134,9 +138,24 @@ public class AuthController {
         return  result;
     }
 
+    private Result verifyTurnstileIfEnabled(String turnstileToken, String expectedAction, HttpServletRequest servletRequest) {
+        if (turnstileVerifyService == null) {
+            return null;
+        }
+        String clientIp = servletRequest == null ? null : IpUtil.getClientIp(servletRequest);
+        TurnstileVerifyService.VerifyResult check = turnstileVerifyService.verify(turnstileToken, expectedAction, clientIp);
+        return check.passed() ? null : Result.error(check.errorMessage());
+    }
+
     @LogBiz(value = "用户登录", type = "AUTH_LOGIN")
     @PostMapping("/login")
-    public Result login(@RequestBody LoginRequest request, HttpServletRequest servletRequest) {
+    public Result login(@RequestBody LoginRequest request,
+                        @RequestHeader(value = TurnstileVerifyService.HEADER_NAME, required = false) String turnstileToken,
+                        HttpServletRequest servletRequest) {
+        Result turnstileError = verifyTurnstileIfEnabled(turnstileToken, TurnstileVerifyService.ACTION_LOGIN, servletRequest);
+        if (turnstileError != null) {
+            return turnstileError;
+        }
         return AuthService.login(request, IpUtil.getClientIp(servletRequest));
     }
 
@@ -164,7 +183,13 @@ public class AuthController {
 
     @LogBiz(value = "用户注册", type = "AUTH_REGISTER")
     @PostMapping("/register")
-    public Result register(@RequestBody RegisterRequest request) {
+    public Result register(@RequestBody RegisterRequest request,
+                           @RequestHeader(value = TurnstileVerifyService.HEADER_NAME, required = false) String turnstileToken,
+                           HttpServletRequest servletRequest) {
+        Result turnstileError = verifyTurnstileIfEnabled(turnstileToken, TurnstileVerifyService.ACTION_REGISTER, servletRequest);
+        if (turnstileError != null) {
+            return turnstileError;
+        }
         return AuthService.register(request);
     }
 
@@ -178,7 +203,13 @@ public class AuthController {
 
     @LogBiz(value = "邮箱验证码重置密码", type = "AUTH_PASSWORD_RESET")
     @PostMapping(value = "/password/reset", produces = "application/json")
-    public Result resetPassword(@RequestBody(required = false) ResetPasswordRequest request) {
+    public Result resetPassword(@RequestBody(required = false) ResetPasswordRequest request,
+                                @RequestHeader(value = TurnstileVerifyService.HEADER_NAME, required = false) String turnstileToken,
+                                HttpServletRequest servletRequest) {
+        Result turnstileError = verifyTurnstileIfEnabled(turnstileToken, TurnstileVerifyService.ACTION_PASSWORD_RESET, servletRequest);
+        if (turnstileError != null) {
+            return turnstileError;
+        }
         return AuthService.resetPasswordByEmail(request);
     }
 

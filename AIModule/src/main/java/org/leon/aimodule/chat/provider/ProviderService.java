@@ -1,8 +1,13 @@
 package org.leon.aimodule.chat.provider;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.leon.aimodule.cache.AiCacheKeys;
+import org.leon.aimodule.cache.AiReadCache;
 import org.leon.aimodule.chat.exception.ChatRejectException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -19,6 +24,18 @@ public class ProviderService {
     private final ApiKeyCryptoService crypto;
     private final ProviderProperties properties;
     private final ProviderProbe probe;
+
+    @Autowired(required = false)
+    private AiReadCache cache;
+
+    private static final TypeReference<List<ProviderViews.Provider>> PROVIDER_LIST_TYPE = new TypeReference<>() {};
+
+    /** 供应商/模型配置变化会同时影响设置页列表与对话模型目录 */
+    private void evict(String userName) {
+        if (cache != null && userName != null) {
+            cache.evict(AiCacheKeys.providers(userName), AiCacheKeys.models(userName));
+        }
+    }
 
     public ProviderService(AiUserModelProviderMapper providerMapper, AiUserModelMapper modelMapper,
                            ApiKeyCryptoService crypto, ProviderProperties properties, ProviderProbe probe) {
@@ -52,15 +69,28 @@ public class ProviderService {
     }
 
     public List<ProviderViews.Provider> list(String userName) {
+        String key = cache == null || userName == null ? null : AiCacheKeys.providers(userName);
+        if (key != null) {
+            List<ProviderViews.Provider> cached = cache.get(key, PROVIDER_LIST_TYPE);
+            if (cached != null) {
+                return cached;
+            }
+        }
         List<AiUserModelProvider> providers = providerMapper.selectList(new LambdaQueryWrapper<AiUserModelProvider>()
                 .eq(AiUserModelProvider::getUserName, userName)
                 .orderByDesc(AiUserModelProvider::getUpdateTime)
                 .orderByDesc(AiUserModelProvider::getId));
-        return providers.stream().map(p -> view(p, modelsOf(userName, p.getId()))).toList();
+        List<ProviderViews.Provider> result =
+                providers.stream().map(p -> view(p, modelsOf(userName, p.getId()))).toList();
+        if (key != null) {
+            cache.set(key, result, AiCacheKeys.CONFIG_TTL);
+        }
+        return result;
     }
 
     @Transactional
     public ProviderViews.Provider create(String userName, ProviderRequests.CreateProvider req) {
+        evict(userName);
         long count = providerMapper.selectCount(new LambdaQueryWrapper<AiUserModelProvider>()
                 .eq(AiUserModelProvider::getUserName, userName));
         if (count >= properties.getMaxProvidersPerUser()) {
@@ -90,6 +120,7 @@ public class ProviderService {
 
     @Transactional
     public ProviderViews.Provider update(String userName, Long id, ProviderRequests.UpdateProvider req) {
+        evict(userName);
         AiUserModelProvider provider = ownedProvider(userName, id);
         provider.setProviderName(req.providerName().trim());
         provider.setBaseUrl(BaseUrlGuard.normalize(req.baseUrl(), properties.isAllowHttp()));
@@ -111,6 +142,7 @@ public class ProviderService {
 
     @Transactional
     public void delete(String userName, Long id) {
+        evict(userName);
         ownedProvider(userName, id);
         AiUserModelProvider update = new AiUserModelProvider();
         update.setId(id);
@@ -124,6 +156,7 @@ public class ProviderService {
 
     @Transactional
     public ProviderViews.Model addModel(String userName, Long providerId, ProviderRequests.ModelInput req) {
+        evict(userName);
         AiUserModelProvider provider = ownedProvider(userName, providerId);
         if (provider.getStatus() != 1) {
             throw new ChatRejectException("供应商已停用");
@@ -143,6 +176,7 @@ public class ProviderService {
     @Transactional
     public ProviderViews.Model updateModel(String userName, Long providerId, Long modelId,
                                            ProviderRequests.UpdateModel req) {
+        evict(userName);
         AiUserModelProvider provider = ownedProvider(userName, providerId);
         AiUserModel model = ownedModel(userName, providerId, modelId);
         requireDeclared(capabilities(provider), ModelType.parseStrict(req.modelType()));
@@ -154,6 +188,7 @@ public class ProviderService {
 
     @Transactional
     public void deleteModel(String userName, Long providerId, Long modelId) {
+        evict(userName);
         ownedProvider(userName, providerId);
         AiUserModel model = ownedModel(userName, providerId, modelId);
         model.setStatus(0);

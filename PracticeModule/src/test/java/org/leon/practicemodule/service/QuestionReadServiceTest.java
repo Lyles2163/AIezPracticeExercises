@@ -10,6 +10,7 @@ import org.leon.practicemodule.mapper.QbQuestionOptionMapper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
 import org.leon.practicemodule.mapper.QbUserAnswerRecordMapper;
 import org.leon.practicemodule.mapper.QbUserFavoriteMapper;
+import org.leon.practicemodule.mapper.QbUserSubjectResetMapper;
 import org.leon.practicemodule.mapper.QbUserWrongMapper;
 import org.leon.practicemodule.mapper.QuestionPageRow;
 import org.leon.practicemodule.mapper.QuestionPositionRow;
@@ -332,5 +333,46 @@ class QuestionReadServiceTest {
         assertNull(vo.getPendingRecordId());
         verifyNoInteractions(optionMapper);
         verify(questionMapper, never()).selectById(any());
+    }
+
+    @Test
+    @DisplayName("存在重置水位时：顺序断点、答题卡与当前题都只看水位之后的作答记录")
+    void watermarkFiltersSequentialAndAnswerCardAndCurrent() {
+        QuestionReadServiceImpl readWithReset = newImpl();
+        QbUserSubjectResetMapper resetMapper = mock(QbUserSubjectResetMapper.class);
+        readWithReset.setResetMapper(resetMapper);
+        subjectExists();
+        when(resetMapper.selectWatermark(USER, 1L)).thenReturn(128L);
+
+        // 1) 答题卡走 selectLatestByQuestionsAfter：水位后无记录则全部回 UNANSWERED
+        when(questionMapper.countEnabledBySubject(1L)).thenReturn(2L);
+        when(questionMapper.selectEnabledPage(1L, 0L, 20L)).thenReturn(List.of(row(1, 1), row(2, 1)));
+        when(recordMapper.selectLatestByQuestionsAfter(eq(USER), any(), eq(128L))).thenReturn(List.of());
+        when(favoriteMapper.selectFavoritedQuestionIds(eq(USER), any())).thenReturn(List.of());
+
+        PageVO<QuestionItemVO> page = readWithReset.page(USER, 1L, 1L, 20L);
+        assertEquals(AnswerStatus.UNANSWERED, page.getList().get(0).getAnswerStatus());
+        assertEquals(AnswerStatus.UNANSWERED, page.getList().get(1).getAnswerStatus());
+        verify(recordMapper).selectLatestByQuestionsAfter(eq(USER), any(), eq(128L));
+        verify(recordMapper, never()).selectLatestByQuestions(anyLong(), any());
+
+        // 2) 顺序模式走 selectFirstUnansweredQuestionIdAfter，从第 1 题重新开始
+        when(questionMapper.selectFirstUnansweredQuestionIdAfter(1L, USER, 128L)).thenReturn(1L);
+        when(questionMapper.selectById(1L)).thenReturn(question(1, 1));
+        when(questionMapper.selectPositions(any())).thenReturn(List.of(new QuestionPositionRow(1L, 1L)));
+
+        QuestionCurrentVO cur = readWithReset.current(USER, 1L, 1, null);
+        assertFalse(cur.isFinished());
+        assertEquals(1L, cur.getQuestion().getQuestionId());
+        assertEquals(AnswerStatus.UNANSWERED, cur.getAnswerStatus());
+        assertNull(cur.getLastUserAnswerJson());
+        assertNull(cur.getPendingRecordId());
+        verify(questionMapper).selectFirstUnansweredQuestionIdAfter(1L, USER, 128L);
+        verify(questionMapper, never()).selectFirstUnansweredQuestionId(anyLong(), anyLong());
+
+        // 3) 指定题重做同样按该题所属科目的水位过滤旧作答
+        QuestionCurrentVO byQid = readWithReset.current(USER, null, null, 1L);
+        assertEquals(AnswerStatus.UNANSWERED, byQid.getAnswerStatus());
+        assertNull(byQid.getLastUserAnswerJson());
     }
 }

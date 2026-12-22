@@ -5,7 +5,7 @@ server:
 leon:
   jwt:
     secret: "LeonSecretKeyForJWTInEzPracticeExercises2026IsVeryLongAndComplexNow"
-    expiration: 7200000 # 2小时，单位毫秒
+    expiration: 2592000000 # 一个月，单位毫秒
 
 
 spring:
@@ -32,6 +32,20 @@ spring:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3306/ezpracticeexercises}
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # 与 AuthModule(db0 验证码) / PracticeModule(db1) 分开，避免 key 命名空间互相污染
+      database: 2
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-wait: 1000ms
+          max-idle: 8
+          min-idle: 0
   rabbitmq:
     host: ${RABBITMQ_HOST:127.0.0.1}
     port: ${RABBITMQ_PORT:5672}
@@ -56,7 +70,8 @@ mybatis-plus:
   type-aliases-package: org.leon.usermodule.pojo
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 同步 IO，排查时临时用 -Dmybatis-plus.configuration.log-impl=...StdOutImpl 覆盖
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 auth:
   internal:

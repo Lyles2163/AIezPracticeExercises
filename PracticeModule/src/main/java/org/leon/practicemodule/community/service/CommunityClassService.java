@@ -1,5 +1,8 @@
 package org.leon.practicemodule.community.service;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
+import org.leon.practicemodule.cache.CacheKeys;
+import org.leon.practicemodule.cache.PracticeCache;
 import org.leon.practicemodule.community.mapper.CmAssignmentMapper;
 import org.leon.practicemodule.community.mapper.CmClassMemberMapper;
 import org.leon.practicemodule.community.mapper.CmClassroomMapper;
@@ -9,6 +12,7 @@ import org.leon.practicemodule.community.pojo.CommunityRequests;
 import org.leon.practicemodule.community.pojo.vo.CommunityVOs;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +41,19 @@ public class CommunityClassService {
     private final CommunityUserHelper userHelper;
     private final CommunityLeaderboardService leaderboardService;
 
+    /** 可选注入：单测直接 new 本服务时缓存为空操作，既有测试行为不变 */
+    @Autowired(required = false)
+    private PracticeCache cache;
+
+    @Autowired(required = false)
+    private CacheInvalidator invalidator;
+
+    private void onClassChanged(Long classId) {
+        if (invalidator != null) {
+            invalidator.onClassChanged(classId);
+        }
+    }
+
     public CommunityClassService(CmClassroomMapper classroomMapper,
                                  CmClassMemberMapper memberMapper,
                                  CmAssignmentMapper assignmentMapper,
@@ -50,6 +67,21 @@ public class CommunityClassService {
     }
 
     public CommunityVOs.ClassesOverviewVO listOverview(Long userId) {
+        if (cache != null && userId != null) {
+            CommunityVOs.ClassesOverviewVO cached = cache.get(
+                    CacheKeys.classOverview(userId), CommunityVOs.ClassesOverviewVO.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        CommunityVOs.ClassesOverviewVO result = loadOverview(userId);
+        if (cache != null && userId != null) {
+            cache.set(CacheKeys.classOverview(userId), result, CacheKeys.DYNAMIC_TTL);
+        }
+        return result;
+    }
+
+    private CommunityVOs.ClassesOverviewVO loadOverview(Long userId) {
         List<CmClassMember> myMemberships = memberMapper.selectByUser(userId);
         Map<Long, String> myRoleByClass = new HashMap<>();
         List<Long> myClassIds = new ArrayList<>();
@@ -130,6 +162,7 @@ public class CommunityClassService {
         creator.setJoinedAt(new Date());
         memberMapper.insert(creator);
 
+        onClassChanged(clazz.getId());
         Map<Long, CommunityVOs.ClassCardVO> cards = buildClassCards(
                 List.of(clazz), Map.of(clazz.getId(), CommunityUserHelper.ROLE_TEACHER));
         return cards.get(clazz.getId());
@@ -169,12 +202,29 @@ public class CommunityClassService {
             role = existing.getRole();
         }
 
+        onClassChanged(target.getId());
         Map<Long, CommunityVOs.ClassCardVO> cards = buildClassCards(
                 List.of(target), Map.of(target.getId(), role));
         return cards.get(target.getId());
     }
 
     public CommunityVOs.ClassDetailVO getClassDetail(Long userId, Long classId) {
+        // 详情含 myRole / 私密班可见性判定，key 必须带 userId
+        String key = CacheKeys.CLASS_DETAIL + classId + ":" + userId;
+        if (cache != null) {
+            CommunityVOs.ClassDetailVO cached = cache.get(key, CommunityVOs.ClassDetailVO.class);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        CommunityVOs.ClassDetailVO result = loadClassDetail(userId, classId);
+        if (cache != null) {
+            cache.set(key, result, CacheKeys.DYNAMIC_TTL);
+        }
+        return result;
+    }
+
+    private CommunityVOs.ClassDetailVO loadClassDetail(Long userId, Long classId) {
         CmClassroom clazz = userHelper.requireActiveClass(classId);
         CmClassMember me = memberMapper.selectOne(classId, userId);
         if (me == null && (clazz.getIsPublic() == null || clazz.getIsPublic() != 1) && !userHelper.isSystemAdmin(userId)) {
@@ -234,6 +284,7 @@ public class CommunityClassService {
             }
         }
         memberMapper.deleteMember(classId, userId);
+        onClassChanged(classId);
     }
 
     @Transactional
@@ -256,6 +307,7 @@ public class CommunityClassService {
             throw new PracticeException(PracticeErrorCode.CONFLICT, "班级至少需要保留一位老师");
         }
         memberMapper.updateRole(classId, targetUserId, role);
+        onClassChanged(classId);
     }
 
     @Transactional
@@ -273,6 +325,7 @@ public class CommunityClassService {
             throw new PracticeException(PracticeErrorCode.CONFLICT, "不能移除班级唯一老师");
         }
         memberMapper.deleteMember(classId, targetUserId);
+        onClassChanged(classId);
     }
 
     private Map<Long, CommunityVOs.ClassCardVO> buildClassCards(List<CmClassroom> classes,

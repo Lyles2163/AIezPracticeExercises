@@ -42,6 +42,19 @@ public interface QbQuestionMapper extends BaseMapper<QbQuestion> {
                                             @Param("offset") long offset,
                                             @Param("pageSize") long pageSize);
 
+    /** 一次性查出某科目的全部启用题目（按 (sort_order, id) 全序），供整科写入 Redis 缓存。 */
+    @Select("SELECT id, subject_id, type, title, answer_json, analysis, difficulty, tags_json, status, sort_order "
+            + "FROM qb_question WHERE subject_id = #{subjectId} AND status = 1 "
+            + "ORDER BY sort_order, id")
+    List<QbQuestion> selectEnabledBySubject(@Param("subjectId") Long subjectId);
+
+    /** 一次性查出多个科目的全部启用题目（启动预热公共/共享题库用，减少往返次数）。 */
+    @Select("<script>SELECT id, subject_id, type, title, answer_json, analysis, difficulty, tags_json, status, sort_order "
+            + "FROM qb_question WHERE status = 1 AND subject_id IN "
+            + "<foreach collection='subjectIds' item='s' open='(' separator=',' close=')'>#{s}</foreach> "
+            + "ORDER BY subject_id, sort_order, id</script>")
+    List<QbQuestion> selectEnabledBySubjects(@Param("subjectIds") Collection<Long> subjectIds);
+
     /**
      * 一批题各自在本科目内的位置序号（裁定四的 index）。
      * 关联子查询每行一次，调用方一批最多 100 题，且内层命中 idx_owner_subject_status_sort。
@@ -70,4 +83,15 @@ public interface QbQuestionMapper extends BaseMapper<QbQuestion> {
             + "ORDER BY q.sort_order, q.id LIMIT 1")
     Long selectFirstUnansweredQuestionId(@Param("subjectId") Long subjectId,
                                          @Param("userId") Long userId);
+
+    /** 顺序练习下一题（带无损重置水位）：只将 id > afterRecordId 的练习记录视为当前轮已答 */
+    @Select("SELECT q.id FROM qb_question q "
+            + "WHERE q.subject_id = #{subjectId} AND q.status = 1 "
+            + "AND NOT EXISTS (SELECT 1 FROM qb_user_answer_record r WHERE r.user_id = #{userId} "
+            + "AND r.subject_id = #{subjectId} AND r.question_id = q.id AND r.answer_mode IN (1,3) "
+            + "AND r.id > #{afterRecordId}) "
+            + "ORDER BY q.sort_order, q.id LIMIT 1")
+    Long selectFirstUnansweredQuestionIdAfter(@Param("subjectId") Long subjectId,
+                                              @Param("userId") Long userId,
+                                              @Param("afterRecordId") Long afterRecordId);
 }

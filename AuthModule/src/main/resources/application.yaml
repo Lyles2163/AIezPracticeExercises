@@ -126,3 +126,17 @@ auth:
       client-secret: ${OAUTH_GITEE_CLIENT_SECRET:}
       redirect-uri: ${OAUTH_GITEE_REDIRECT_URI:http://localhost:5173/oauth/callback/gitee}
       mock: ${OAUTH_GITEE_MOCK:false}
+  turnstile:
+    # Cloudflare Turnstile 服务端验签：默认开启且采用移动端兼容策略（strict=false）
+    # 携带 X-Turnstile-Token 时严格验签拦截伪造/重放；未携带时（移动端滑块降级或纯 IP 调试）由图形码/邮箱码兜底
+    enabled: ${TURNSTILE_ENABLED:true}
+    strict: ${TURNSTILE_STRICT:false}
+    # Secret Key 严禁明文入库，仅通过环境变量 TURNSTILE_SECRET、Nacos 或 gitignored 的 config/local.properties 注入
+    secret: ${TURNSTILE_SECRET:}
+    verify-url: ${TURNSTILE_VERIFY_URL:https://challenges.cloudflare.com/turnstile/v0/siteverify}
+    # 可选：英文逗号分隔允许签发 Token 的域名白名单（如 ezupwork.l2.ink,ezupwork.cn）；留空时不限 hostname
+    allowed-hostnames: ${TURNSTILE_ALLOWED_HOSTNAMES:}
+    verify-action: ${TURNSTILE_VERIFY_ACTION:true}
+    # 国内机房访问 Cloudflare 偶发网络抖动时非严格模式自动降级放行，防止全站登录中断
+    fail-open-on-network-error: ${TURNSTILE_FAIL_OPEN_ON_NETWORK_ERROR:true}
+    timeout-ms: ${TURNSTILE_TIMEOUT_MS:5000}

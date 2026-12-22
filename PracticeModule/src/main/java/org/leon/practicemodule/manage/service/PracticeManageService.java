@@ -2,6 +2,7 @@ package org.leon.practicemodule.manage.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.manage.mapper.MyQuestionManageMapper;
@@ -91,10 +92,23 @@ public class PracticeManageService {
     private final QuestionPayloadValidator payloadValidator;
     private final ShareReviewService shareReviewService;
     private SubjectCleanupMapper subjectCleanupMapper;
+    private CacheInvalidator cacheInvalidator;
 
     @Autowired(required = false)
     public void setSubjectCleanupMapper(SubjectCleanupMapper subjectCleanupMapper) {
         this.subjectCleanupMapper = subjectCleanupMapper;
+    }
+
+    /** 可选注入：单测里没有缓存 bean 时失效调用自动变成空操作 */
+    @Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
+    private void invalidate(Runnable action) {
+        if (cacheInvalidator != null) {
+            action.run();
+        }
     }
 
     public PracticeManageService(QbSubjectMapper subjectMapper,
@@ -183,6 +197,7 @@ public class PracticeManageService {
         }
         QbSubject subject = buildNewPersonalSubject(userId, name, req.getIcon(), req.getDescription());
         subjectMapper.insert(subject);
+        invalidate(() -> cacheInvalidator.onSubjectChanged(subject.getId()));
         return toSubjectVo(subject, 0L, 0L);
     }
 
@@ -221,6 +236,7 @@ public class PracticeManageService {
                 .getOrDefault(subjectId, 0L);
         long pCount = toCountMap(subjectMapper.countPersonalPaperRows(userId, List.of(subjectId)))
                 .getOrDefault(subjectId, 0L);
+        invalidate(() -> cacheInvalidator.onSubjectChanged(subjectId));
         return toSubjectVo(subject, qCount, pCount, share, reset);
     }
 
@@ -261,6 +277,10 @@ public class PracticeManageService {
         if (shareReviewService != null) {
             shareReviewService.cleanupDeletedResource(ShareConstants.TYPE_SUBJECT, subjectId);
         }
+        invalidate(() -> {
+            cacheInvalidator.onQuestionBatchChanged(subjectId);
+            cacheInvalidator.onSubjectChanged(subjectId);
+        });
     }
 
     // ==================== 2. 文档上传导入与模板 ====================
@@ -407,6 +427,7 @@ public class PracticeManageService {
         vo.setWarnings(parsed.warnings());
         vo.setPaperId(createdPaperId);
         vo.setPaperTitle(createdPaperTitle);
+        invalidate(() -> cacheInvalidator.onQuestionBatchChanged(subject.getId()));
         return vo;
     }
 
@@ -489,6 +510,12 @@ public class PracticeManageService {
         }
         batchItemMapper.deleteByBatch(batchId);
         batchMapper.deleteById(batchId);
+        if (deleteQuestions && !questionIds.isEmpty()) {
+            invalidate(() -> cacheInvalidator.onQuestionBatchChanged(batch.getSubjectId()));
+            for (Long qId : questionIds) {
+                invalidate(() -> cacheInvalidator.onQuestionChanged(qId, null));
+            }
+        }
     }
 
     // ==================== 3. 个人题目管理 ====================
@@ -568,6 +595,7 @@ public class PracticeManageService {
 
         List<QbQuestionOption> savedOptions = saveOptions(q.getId(), norm.options());
         resetSubjectShareOnEdit(subject.getId(), userId, "新增科目题目");
+        invalidate(() -> cacheInvalidator.onQuestionChanged(q.getId(), subject.getId()));
         return toQuestionVo(q, subject.getName(), savedOptions);
     }
 
@@ -721,6 +749,7 @@ public class PracticeManageService {
         vo.setFailedCount(errors.size());
         vo.setQuestionIds(insertedIds);
         vo.setErrors(errors);
+        invalidate(() -> cacheInvalidator.onQuestionBatchChanged(subject.getId()));
         return vo;
     }
 
@@ -753,6 +782,10 @@ public class PracticeManageService {
         if (!prevSubjectId.equals(targetSubjectId)) {
             resetSubjectShareOnEdit(prevSubjectId, userId, "移出科目题目");
         }
+        invalidate(() -> {
+            cacheInvalidator.onQuestionChanged(questionId, targetSubjectId);
+            cacheInvalidator.onQuestionBatchChanged(prevSubjectId);
+        });
         return toQuestionVo(existing, targetSubject.getName(), savedOptions);
     }
 
@@ -776,6 +809,10 @@ public class PracticeManageService {
         int deleted = manageMapper.deleteQuestionsByIds(uniqueIds);
         for (Long sId : idsBySubject.keySet()) {
             resetSubjectShareOnEdit(sId, userId, "删除科目题目");
+            invalidate(() -> cacheInvalidator.onQuestionBatchChanged(sId));
+        }
+        for (Long qId : uniqueIds) {
+            invalidate(() -> cacheInvalidator.onQuestionChanged(qId, null));
         }
         return deleted;
     }

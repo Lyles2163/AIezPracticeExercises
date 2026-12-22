@@ -1,10 +1,12 @@
 package org.leon.practicemodule.service;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.community.pojo.vo.CommunityVOs;
 import org.leon.practicemodule.community.service.CommunityUserHelper;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
+import org.leon.practicemodule.mapper.QbUserSubjectResetMapper;
 import org.leon.practicemodule.mapper.StatCountRow;
 import org.leon.practicemodule.mapper.SubjectCleanupMapper;
 import org.leon.practicemodule.pojo.QbSubject;
@@ -45,6 +47,18 @@ public class SubjectDeletionService {
     private final ResourceShareMapper shareMapper;
     private final ShareReviewService shareReviewService;
     private final CommunityUserHelper userHelper;
+    private CacheInvalidator cacheInvalidator;
+    private QbUserSubjectResetMapper resetMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResetMapper(QbUserSubjectResetMapper resetMapper) {
+        this.resetMapper = resetMapper;
+    }
 
     @Autowired
     public SubjectDeletionService(QbSubjectMapper subjectMapper,
@@ -255,11 +269,17 @@ public class SubjectDeletionService {
         int deletedWrongs = cleanupMapper.deleteWrongsBySubject(subjectId);
         int deletedFavorites = cleanupMapper.deleteFavoritesBySubject(subjectId);
         cleanupMapper.deleteSubjectStatsBySubject(subjectId);
+        if (resetMapper != null) {
+            resetMapper.deleteBySubject(subjectId);
+        }
         int deletedAttempts = cleanupMapper.deleteExamAttemptsBySubject(subjectId);
 
         subjectMapper.deleteById(subjectId);
         if (shareReviewService != null) {
             shareReviewService.cleanupDeletedResource(ShareConstants.TYPE_SUBJECT, subjectId);
+        }
+        if (cacheInvalidator != null) {
+            cacheInvalidator.onQuestionsDeleted(qIds, subjectId);
         }
 
         return new SubjectDeleteVOs.SubjectDeleteResultVO(

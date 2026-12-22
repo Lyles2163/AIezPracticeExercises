@@ -1,5 +1,6 @@
 package org.leon.practicemodule.service.impl;
 
+import org.leon.practicemodule.cache.CacheInvalidator;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
 import org.leon.practicemodule.mapper.FavoritePageRow;
@@ -53,6 +54,19 @@ public class FavoriteServiceImpl implements FavoriteService {
         this.shareMapper = shareMapper;
     }
 
+    private CacheInvalidator cacheInvalidator;
+
+    @Autowired(required = false)
+    public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
+        this.cacheInvalidator = cacheInvalidator;
+    }
+
+    private void invalidate(Long userId) {
+        if (cacheInvalidator != null) {
+            cacheInvalidator.onUserActivityChanged(userId);
+        }
+    }
+
     @Override
     public PageVO<FavoriteItemVO> page(Long userId, Long subjectId, Long pageNum, Long pageSize) {
         PracticePages.PageParam param = PracticePages.of(pageNum, pageSize);
@@ -89,6 +103,7 @@ public class FavoriteServiceImpl implements FavoriteService {
         }
         if (favoriteMapper.deleteByUserAndQuestion(userId, questionId) > 0) {
             // 取消收藏不核对题目状态（裁定五）：下架题的收藏若还要 status=1 才能删，就永远删不掉
+            invalidate(userId);
             return false;
         }
         QbQuestion question = questionMapper.selectById(questionId);
@@ -106,6 +121,8 @@ public class FavoriteServiceImpl implements FavoriteService {
         // ON DUPLICATE KEY UPDATE id=id 这种空更新照样回 1（Task 3.1 的 db-it 记了这条）。
         // 唯一可信的判据是回读存在性——并发下这一下也可能没落下任何行。
         favoriteMapper.insertIgnoreDuplicate(userId, question.getSubjectId(), questionId);
-        return favoriteMapper.countByUserAndQuestion(userId, questionId) > 0;
+        boolean favorited = favoriteMapper.countByUserAndQuestion(userId, questionId) > 0;
+        invalidate(userId);
+        return favorited;
     }
 }

@@ -18,6 +18,17 @@ public interface QbSubjectMapper extends BaseMapper<QbSubject> {
     List<QbSubject> selectEnabledSubjects();
 
     /**
+     * 需要启动预热的公共内置科目与已过审共享科目 ID。
+     * 不预热未共享的冷个人题库，避免在 128MB Redis 中挤占热题内存；个人题库在首次进科时整科加载。
+     */
+    @Select("SELECT id FROM qb_subject WHERE status = 1 "
+            + "AND ((owner_id = 1 AND (subject_key IS NULL OR subject_key NOT LIKE 'u1\\_%')) "
+            + "     OR id IN (SELECT resource_id FROM qb_resource_share "
+            + "               WHERE resource_type = 'SUBJECT' AND share_status = 'APPROVED')) "
+            + "ORDER BY sort_order ASC, id ASC")
+    List<Long> selectWarmupSubjectIds();
+
+    /**
      * 对当前用户可见的启用科目：公共只读科目、已审核共享的社区科目 与 当前用户自己的个人科目。
      * 注意：当 admin（id=1）自建个人科目时其 subject_key 以 u1_ 开头，未过审共享前其他用户不可见。
      * 排序：内置公共科目在前，审核通过的共享科目其次，本人私有科目在后。

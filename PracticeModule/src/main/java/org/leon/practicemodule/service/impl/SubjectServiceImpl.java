@@ -1,5 +1,8 @@
 package org.leon.practicemodule.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import org.leon.practicemodule.cache.CacheKeys;
+import org.leon.practicemodule.cache.PracticeCache;
 import org.leon.practicemodule.community.pojo.vo.CommunityVOs;
 import org.leon.practicemodule.community.service.CommunityUserHelper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
@@ -38,6 +41,12 @@ public class SubjectServiceImpl implements SubjectService {
     private final ResourceShareMapper shareMapper;
     private final CommunityUserHelper userHelper;
 
+    /** 可选注入：单测构造的服务无缓存，行为不变 */
+    @Autowired(required = false)
+    private PracticeCache cache;
+
+    private static final TypeReference<List<SubjectItemVO>> SUBJECT_LIST_TYPE = new TypeReference<>() {};
+
     public SubjectServiceImpl(QbSubjectMapper subjectMapper, QbUserSubjectStatMapper statMapper) {
         this(subjectMapper, statMapper, null, null);
     }
@@ -55,6 +64,20 @@ public class SubjectServiceImpl implements SubjectService {
 
     @Override
     public List<SubjectItemVO> listSubjects(Long userId) {
+        if (cache != null && userId != null) {
+            List<SubjectItemVO> cached = cache.get(CacheKeys.subjectList(userId), SUBJECT_LIST_TYPE);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        List<SubjectItemVO> result = loadSubjects(userId);
+        if (cache != null && userId != null) {
+            cache.set(CacheKeys.subjectList(userId), result, CacheKeys.DYNAMIC_TTL);
+        }
+        return result;
+    }
+
+    private List<SubjectItemVO> loadSubjects(Long userId) {
         List<QbSubject> subjects = subjectMapper.selectVisibleEnabledSubjects(userId);
         if (subjects.isEmpty()) {
             return List.of();
