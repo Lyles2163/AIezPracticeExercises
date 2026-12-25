@@ -273,6 +273,17 @@ class AnswerStateResponseGuardTest {
                 .andExpect(MockMvcResultMatchers.status().isOk())
                 .andReturn());
         assertNoAnswerFields(cachedExamJson, "\"选项甲\"");
+
+        when(recordMapper.selectLatestBySubject(10L, 1L))
+                .thenReturn(List.of(new LatestAnswerRow(22L, 1L, "\"我的作答\"", -1, 1)));
+        String cachedUserStateJson = body(cachedMvc.perform(
+                        MockMvcRequestBuilders.get("/practice/question/user-state?subjectId=1")
+                                .header("X-User-Id", "10"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn());
+        assertNoAnswerFields(cachedUserStateJson, "\"favoritedQuestionIds\"");
+        assertTrue(cachedUserStateJson.contains("\"pendingRecordId\":22"), cachedUserStateJson);
+        assertTrue(cachedUserStateJson.contains("\"cacheVersion\""), cachedUserStateJson);
     }
 
     @Test

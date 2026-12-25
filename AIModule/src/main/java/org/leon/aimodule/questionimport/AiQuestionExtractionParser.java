@@ -24,8 +24,11 @@ public class AiQuestionExtractionParser {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern THINK_BLOCK = Pattern.compile("(?is)<think>.*?</think>");
-    private static final Pattern CODE_FENCE = Pattern.compile("(?s)```(?:json)?\\s*(.*?)\\s*```");
+    private static final Pattern OUTER_JSON_FENCE = Pattern.compile("(?s)^```(?:json)?[ \\t]*\\r?\\n(.*)\\r?\\n```[ \\t]*$");
+    private static final Pattern EMBEDDED_JSON_FENCE = Pattern.compile("(?s)```json[ \\t]*\\r?\\n(.*)\\r?\\n```");
     private static final Pattern OPTION_PREFIX = Pattern.compile("^([A-Ha-h])[\\.、:：)\\）]\\s*");
+    private static final Pattern BASE64_IMAGE_DATA_URI = Pattern.compile(
+            "data:image/[a-z0-9.+-]+;base64,", Pattern.CASE_INSENSITIVE);
 
     public record ParseOutcome(
             String suggestedSubjectName,
@@ -102,6 +105,7 @@ public class AiQuestionExtractionParser {
         if (title.isEmpty()) {
             throw new IllegalArgumentException("题干为空");
         }
+        rejectBase64Image(title, "题干");
 
         JsonNode answerSource = node.has("answerJson") && !node.get("answerJson").isNull()
                 ? node.get("answerJson")
@@ -132,6 +136,10 @@ public class AiQuestionExtractionParser {
         String analysis = textOf(node.get("analysis"));
         if (analysis.isEmpty()) {
             analysis = textOf(node.get("explanation"));
+        }
+        rejectBase64Image(analysis, "解析");
+        for (QuestionImportDtos.ExtractedOption opt : options) {
+            rejectBase64Image(opt.getContent(), "选项 " + opt.getOptionKey());
         }
 
         int difficulty = resolveDifficulty(node.get("difficulty"));
@@ -393,9 +401,18 @@ public class AiQuestionExtractionParser {
 
     private static String stripThinkAndFences(String raw) {
         String s = THINK_BLOCK.matcher(raw).replaceAll("").trim();
-        Matcher fence = CODE_FENCE.matcher(s);
-        if (fence.find()) {
-            s = fence.group(1).trim();
+        // 已是裸 JSON（对象或数组）时，绝不匹配内部字符串里的 Markdown 代码围栏（如题干中的 ```python）
+        if (s.startsWith("{") || s.startsWith("[")) {
+            return s;
+        }
+        // 贪婪匹配最外层围栏，确保题干/解析内嵌的 ```lang ... ``` 不会被提前截断
+        Matcher outer = OUTER_JSON_FENCE.matcher(s);
+        if (outer.matches()) {
+            return outer.group(1).trim();
+        }
+        Matcher embedded = EMBEDDED_JSON_FENCE.matcher(s);
+        if (embedded.find()) {
+            return embedded.group(1).trim();
         }
         return s;
     }
@@ -424,6 +441,12 @@ public class AiQuestionExtractionParser {
                 }
             }
             throw new QuestionImportException("AI 返回内容不包含合法 JSON，请重试或更换模型");
+        }
+    }
+
+    private static void rejectBase64Image(String value, String fieldLabel) {
+        if (value != null && !value.isEmpty() && BASE64_IMAGE_DATA_URI.matcher(value).find()) {
+            throw new IllegalArgumentException(fieldLabel + "禁止内嵌 Base64 图片，请改为外链图片地址或 MinIO 资源路径");
         }
     }
 

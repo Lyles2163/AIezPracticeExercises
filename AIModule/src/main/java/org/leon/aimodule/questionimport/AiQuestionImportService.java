@@ -35,14 +35,17 @@ public class AiQuestionImportService {
             【规则】
             1. 如果文档本身包含题目/试题/练习，请忠实提取每道题的题干、选项、正确答案，并补充清晰精炼的解析和知识点标签。
             2. 如果文档是课堂笔记、教材章节或知识点总结，请围绕核心概念、易错点和高频考点自主命题，覆盖合适题型。
-            3. 支持五种题型（type 必须是 1~5 的整数）：
-               - 1 单选题：options 提供 2~6 个选项（optionKey 为 A/B/C/D...），answerJson 必须是 JSON 字符串如 "\\"A\\""
-               - 2 多选题：options 提供 2~6 个选项，answerJson 必须是字母数组 JSON 如 "[\\"A\\",\\"C\\"]"
+            3. 支持五种题型（type 必须是 1~5 的整数，严格对齐后端 QuestionPayloadValidator 校验口径）：
+               - 1 单选题：options 提供 2~8 个选项（optionKey 为 A~H），answerJson 必须是 JSON 字符串如 "\\"A\\""
+               - 2 多选题：options 提供 2~8 个选项（optionKey 为 A~H），answerJson 必须是字母数组 JSON 如 "[\\"A\\",\\"C\\"]"
                - 3 判断题：options 为 []，answerJson 必须是 "true" 或 "false"
-               - 4 填空题：options 为 []，answerJson 必须是字符串数组 JSON 如 "[\\"答案1\\",\\"答案2\\"]"
+               - 4 填空题：options 为 []，answerJson 必须是字符串数组 JSON 如 "[\\"答案1\\",\\"答案2\\"]"（同义答案可嵌套子数组）
                - 5 简答题：options 为 []，answerJson 必须是 JSON 字符串如 "\\"参考答案要点\\""
-            4. difficulty 必须是 1(简单) / 2(中等) / 3(困难)；tags 为 1~4 个简短中文知识点标签。
-            5. 严格按以下 JSON 结构返回：
+            4. difficulty 必须是 1(简单) / 2(中等) / 3(困难)；tags 为 1~4 个简短中文知识点标签（每个 ≤ 32 字）。
+            5. 富文本（代码与图片）保留规范：
+               - 原文档含代码片段时，在 title / options[].content / analysis 中保留标准 Markdown 围栏代码块并标注语言（如 ```python、```java、```c、```sql），保留原始缩进与换行。
+               - 原文档含图片链接（如 ![说明](https://...) 或 MinIO 路径）时，务必在原位保留外链图片地址；优先直接写图片 URL 以减少 MinIO 存储与流量开支，严禁生成或内嵌 Base64 图片（data:image/...;base64,...）。
+            6. 严格按以下 JSON 结构返回：
             {
               "suggestedSubjectName": "简短科目名（2~20字）",
               "questions": [

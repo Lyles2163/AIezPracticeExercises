@@ -5,6 +5,7 @@ import org.leon.practicemodule.cache.CachedQuestion;
 import org.leon.practicemodule.cache.SubjectQuestionBankCache;
 import org.leon.practicemodule.exception.PracticeErrorCode;
 import org.leon.practicemodule.exception.PracticeException;
+import org.leon.practicemodule.leaderboard.service.RealtimeLeaderboardService;
 import org.leon.practicemodule.mapper.QbQuestionMapper;
 import org.leon.practicemodule.mapper.QbQuestionOptionMapper;
 import org.leon.practicemodule.mapper.QbSubjectMapper;
@@ -57,10 +58,16 @@ public class AnswerServiceImpl implements AnswerService {
     private CacheInvalidator cacheInvalidator;
     private QbUserSubjectResetMapper resetMapper;
     private SubjectQuestionBankCache bankCache;
+    private RealtimeLeaderboardService realtimeLeaderboardService;
 
     @Autowired(required = false)
     public void setCacheInvalidator(CacheInvalidator cacheInvalidator) {
         this.cacheInvalidator = cacheInvalidator;
+    }
+
+    @Autowired(required = false)
+    public void setRealtimeLeaderboardService(RealtimeLeaderboardService realtimeLeaderboardService) {
+        this.realtimeLeaderboardService = realtimeLeaderboardService;
     }
 
     @Autowired(required = false)
@@ -142,6 +149,10 @@ public class AnswerServiceImpl implements AnswerService {
         vo.setWrongCount(outcome.wrongCount());
         vo.setWrongMastered(outcome.wrongMastered());
         invalidateUserActivity(userId);
+        if (realtimeLeaderboardService != null) {
+            realtimeLeaderboardService.recordPractice(
+                    userId, 1L, RealtimeLeaderboardService.effectiveQuestionSeconds(req.getDurationMs()));
+        }
         return vo;
     }
 

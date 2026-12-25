@@ -255,4 +255,39 @@ class AiQuestionImportTest {
         assertTrue(out.contains("\"via\":\"mcp\""));
         assertTrue(out.contains("数据库期末复习"));
     }
+
+    @Test
+    void parserPreservesCodeBlocksAndImageUrlsAndRejectsBase64() {
+        AiQuestionExtractionParser parser = new AiQuestionExtractionParser();
+        String raw = """
+                {
+                  "suggestedSubjectName": "算法图解",
+                  "questions": [
+                    {
+                      "type": 3,
+                      "title": "观察图示与代码：\\n![图](https://cdn.example.com/bst.png)\\n```python\\ndef f(x):\\n    return x + 1\\n```",
+                      "answer": true,
+                      "analysis": "外链图片地址和代码块应完整保留"
+                    },
+                    {
+                      "type": 3,
+                      "title": "非法内嵌图 ![x](data:image/jpeg;base64,/9j/4AAQ)",
+                      "answer": true
+                    }
+                  ]
+                }
+                """;
+        AiQuestionExtractionParser.ParseOutcome outcome = parser.parse(raw, "fallback");
+        assertEquals(1, outcome.questions().size());
+        assertTrue(outcome.questions().get(0).getTitle().contains("https://cdn.example.com/bst.png"));
+        assertTrue(outcome.questions().get(0).getTitle().contains("```python"));
+        assertEquals(1, outcome.warnings().size());
+        assertTrue(outcome.warnings().get(0).contains("Base64"));
+
+        // 外层被 ```json 围栏包裹、同时题干内部又含 ```java 代码块时，也必须完整解析不截断
+        String wrapped = "```json\n" + raw + "\n```";
+        AiQuestionExtractionParser.ParseOutcome wrappedOutcome = parser.parse(wrapped, "fallback");
+        assertEquals(1, wrappedOutcome.questions().size());
+        assertTrue(wrappedOutcome.questions().get(0).getTitle().contains("```python"));
+    }
 }
