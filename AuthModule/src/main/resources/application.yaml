@@ -1,10 +1,10 @@
 server:
   port: 8103
 
-#leon:
-#  jwt:
-#    secret: "LeonSecretKeyForJWTInEzPracticeExercises2026IsVeryLongAndComplexNow"
-#    expiration: 7200000 # 2小时，单位毫秒
+leon:
+  jwt:
+    # Token 默认有效期 30 天（单位毫秒）；Nacos common-jwt.yaml 若显式配置同名项则会覆盖此默认值
+    expiration: ${JWT_EXPIRATION_MS:2592000000}
 
 spring:
   data:
@@ -99,32 +99,36 @@ auth:
     mock: ${OAUTH_MOCK:false}
     # 防 CSRF state 在 Redis 中的有效期（秒）
     state-ttl-seconds: 300
+    # 统一允许回调的站点 Origin 列表（逗号分隔，不带末尾斜杠）；更换域名只需改 APP_PUBLIC_ORIGINS 或 OAUTH_CALLBACK_ORIGINS
+    callback-origins: ${OAUTH_CALLBACK_ORIGINS:${APP_PUBLIC_ORIGINS:http://localhost:5173}}
+    callback-path-prefix: ${OAUTH_CALLBACK_PATH_PREFIX:/oauth/callback}
     github:
       client-id: ${OAUTH_GITHUB_CLIENT_ID:}
       client-secret: ${OAUTH_GITHUB_CLIENT_SECRET:}
-      redirect-uri: ${OAUTH_GITHUB_REDIRECT_URI:http://localhost:5173/oauth/callback/github}
+      # 留空时自动按 callback-origins + /oauth/callback/github 派生；仅需单平台自定义时再覆盖
+      redirect-uri: ${OAUTH_GITHUB_REDIRECT_URI:}
       mock: ${OAUTH_GITHUB_MOCK:false}
     qq:
       client-id: ${OAUTH_QQ_APP_ID:}
       client-secret: ${OAUTH_QQ_APP_KEY:}
-      redirect-uri: ${OAUTH_QQ_REDIRECT_URI:http://localhost:5173/oauth/callback/qq}
+      redirect-uri: ${OAUTH_QQ_REDIRECT_URI:}
       mock: ${OAUTH_QQ_MOCK:false}
     google:
       client-id: ${OAUTH_GOOGLE_CLIENT_ID:}
       client-secret: ${OAUTH_GOOGLE_CLIENT_SECRET:}
-      redirect-uri: ${OAUTH_GOOGLE_REDIRECT_URI:http://localhost:5173/oauth/callback/google}
+      redirect-uri: ${OAUTH_GOOGLE_REDIRECT_URI:}
       mock: ${OAUTH_GOOGLE_MOCK:false}
     alipay:
       client-id: ${OAUTH_ALIPAY_APP_ID:}
       # 支付宝 RSA2 应用私钥（PKCS#8 格式，Base64 单行或 PEM 均可）
       client-secret: ${OAUTH_ALIPAY_PRIVATE_KEY:}
-      redirect-uri: ${OAUTH_ALIPAY_REDIRECT_URI:http://localhost:5173/oauth/callback/alipay}
+      redirect-uri: ${OAUTH_ALIPAY_REDIRECT_URI:}
       sandbox: ${OAUTH_ALIPAY_SANDBOX:false}
       mock: ${OAUTH_ALIPAY_MOCK:false}
     gitee:
       client-id: ${OAUTH_GITEE_CLIENT_ID:}
       client-secret: ${OAUTH_GITEE_CLIENT_SECRET:}
-      redirect-uri: ${OAUTH_GITEE_REDIRECT_URI:http://localhost:5173/oauth/callback/gitee}
+      redirect-uri: ${OAUTH_GITEE_REDIRECT_URI:}
       mock: ${OAUTH_GITEE_MOCK:false}
   turnstile:
     # Cloudflare Turnstile 服务端验签：默认开启且采用移动端兼容策略（strict=false）
@@ -134,7 +138,7 @@ auth:
     # Secret Key 严禁明文入库，仅通过环境变量 TURNSTILE_SECRET、Nacos 或 gitignored 的 config/local.properties 注入
     secret: ${TURNSTILE_SECRET:}
     verify-url: ${TURNSTILE_VERIFY_URL:https://challenges.cloudflare.com/turnstile/v0/siteverify}
-    # 可选：英文逗号分隔允许签发 Token 的域名白名单（如 ezupwork.l2.ink,ezupwork.cn）；留空时不限 hostname
+    # 可选：英文逗号分隔允许签发 Token 的域名白名单（留空时不限 hostname，更换域名可直接同步 APP_PUBLIC_DOMAIN）
     allowed-hostnames: ${TURNSTILE_ALLOWED_HOSTNAMES:}
     verify-action: ${TURNSTILE_VERIFY_ACTION:true}
     # 国内机房访问 Cloudflare 偶发网络抖动时非严格模式自动降级放行，防止全站登录中断

@@ -70,8 +70,11 @@ practice:
   identity:
     cache-ttl-seconds: 1800
   cache:
-    # 启动后后台异步预热公共/已过审共享题库到 Redis（个人题库首次进科时整科加载，避免挤占 128MB 内存）
+    # 启动后后台异步预热公共/已过审共享题库与科目目录到 Redis（个人题库首次进科时整科加载）
     warmup-enabled: ${PRACTICE_CACHE_WARMUP_ENABLED:true}
+    # 每日凌晨 2 点全量刷新并重新预热公共题库、科目目录与排行榜桶
+    refresh-cron: ${PRACTICE_CACHE_REFRESH_CRON:0 0 2 * * ?}
+    refresh-zone: ${PRACTICE_CACHE_REFRESH_ZONE:Asia/Shanghai}
   exam:
     # 超时宽限秒数（spec 8）：只有 ExamDeadline 读它，start/draft/submit 三个入口共用同一次判据
     grace-seconds: 60
